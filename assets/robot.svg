@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="155 170 190 160" width="100%" height="100%">
+  <defs>
+    <style>
+      /* Head stays locked vertically (no up/down movement) */
+      .robot-rig {
+        transform-origin: 250px 250px;
+      }
+
+      /*
+        2-minute (120s) master loop:
+        - 0s to ~4.1s: Fast saccadic glances (left, right, distinct down, center)
+        - ~4.1s to 120s (remaining ~116s / 2 mins): Paused resting idle until next trigger
+      */
+      @keyframes eyesGazeCycle {
+        0%, 0.23% {
+          transform: translate(0px, 0px) scale(1, 1);
+        }
+        /* Snappy glance LEFT */
+        0.33%, 1.13% {
+          transform: translate(-18px, 0px) scale(1, 1);
+        }
+        /* Snappy glance RIGHT */
+        1.23%, 2.03% {
+          transform: translate(18px, 0px) scale(1, 1);
+        }
+        /* Unmistakable glance DOWN (pronounced drop + subtle downward lid compression) */
+        2.13%, 3.30% {
+          transform: translate(0px, 20px) scale(0.95, 0.82);
+        }
+        /* Quick snap back to center */
+        3.43%, 100% {
+          transform: translate(0px, 0px) scale(1, 1);
+        }
+      }
+
+      /* Natural blinks timed during glances and active transitions */
+      @keyframes blinkCycle {
+        0%, 1.10%, 1.25%, 2.00%, 2.15%, 3.33%, 3.53%, 49.8%, 50.2%, 100% {
+          transform: scaleY(1);
+        }
+        /* Micro-blink shifting right */
+        1.18% {
+          transform: scaleY(0.06);
+        }
+        /* Micro-blink shifting down */
+        2.08% {
+          transform: scaleY(0.06);
+        }
+        /* Recovery blink returning to center */
+        3.43% {
+          transform: scaleY(0.06);
+        }
+        /* Idle breathing blink at 60s mark */
+        50.0% {
+          transform: scaleY(0.06);
+        }
+      }
+
+      .eyes-container {
+        animation: eyesGazeCycle 120s cubic-bezier(0.25, 1, 0.5, 1) infinite;
+        transform-origin: 250px 250px;
+      }
+
+      .oval-eye {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: blinkCycle 120s ease-in-out infinite;
+      }
+
+      .right-eye {
+        animation-delay: 0.015s;
+      }
+    </style>
+  </defs>
+
+  <!-- Robot Head Rig (Fixed Position) -->
+  <g class="robot-rig">
+    <!-- Smooth Pill Head Silhouette -->
+    <rect x="160" y="180" width="180" height="140" rx="70" ry="70" fill="#e4f0fb" />
+
+    <!-- Eye Group -->
+    <g class="eyes-container">
+      <!-- Left Oval Eye -->
+      <ellipse class="oval-eye left-eye" cx="215" cy="250" rx="10" ry="21" fill="#101010" />
+
+      <!-- Right Oval Eye -->
+      <ellipse class="oval-eye right-eye" cx="285" cy="250" rx="10" ry="21" fill="#101010" />
+    </g>
+  </g>
+</svg>

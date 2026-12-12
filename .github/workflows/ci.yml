@@ -1,0 +1,29 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  file-size:
+    name: File size (hard limit 550 lines)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: node scripts/check-file-size.mjs
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: cd vendor/qwen-audio-agent && npm install -w server --ignore-scripts --omit=dev
+      - run: npm test
+      - run: bash -n install.sh bin/passist-ctl bin/passist-dispatch.sh omarchy-ui/sync.sh
+      - run: node --check client/passist-client.mjs

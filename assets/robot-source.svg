@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="377" height="260" viewBox="0 0 377 260" fill="none">
+  <title>Minimal robot chat icon</title>
+  <desc>A geometric chat bubble robot with a deep navy outline, soft blue details, and a mint accent.</desc>
+  <rect width="377" height="260" rx="18" fill="#111827"/>
+  <g stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M57 110H98" stroke="#60A5FA" stroke-width="6"/>
+    <path d="M284 110H325" stroke="#60A5FA" stroke-width="6"/>
+    <path d="M98 35H284V207H204L140 245V207H98V35Z"
+          stroke="#60A5FA" stroke-width="6" stroke-linejoin="round"/>
+    <rect x="126" y="76" width="131" height="76"
+          stroke="#34D399" stroke-width="6"/>
+  </g>
+  <circle cx="164" cy="114" r="7" fill="#34D399"/>
+  <circle cx="219" cy="114" r="7" fill="#34D399"/>
+</svg>

@@ -1,0 +1,18 @@
+version: 2
+updates:
+  # Watches upstream qwen-audio-agent (vendor/qwen-audio-agent) and opens a PR per update.
+  # CI (.github/workflows/ci.yml) runs on that PR, so protocol/API drift shows up as a failing check.
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 1
+    labels: [upstream, dependencies]
+    commit-message:
+      prefix: "chore(vendor)"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]

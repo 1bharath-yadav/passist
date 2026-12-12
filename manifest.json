@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.bharath.omarchy-ai",
+  "name": "Omarchy AI",
+  "version": "0.5.0",
+  "author": "Bharath",
+  "license": "MIT",
+  "description": "Omarchy frontend for Passist with configurable model routing, agent selection, history and cancellation.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "AI assistant",
+    "description": "Open a movable assistant window with chat, settings, and history.",
+    "category": "Productivity",
+    "defaultSection": "right",
+    "allowMultiple": false
+  }
+}

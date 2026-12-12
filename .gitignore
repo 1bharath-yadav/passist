@@ -1,0 +1,7 @@
+*.log
+*.tmp
+.migration-backups/
+.superpowers/
+.backups/
+node_modules/
+.bone-project-wiki/

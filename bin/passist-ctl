@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Controls the running Passist bar widget (Quickshell IPC). Bind it to a hotkey.
+#   passist-ctl toggle-voice   open/close the microphone (prints: listening | muted | offline)
+#   passist-ctl voice-state    print the current state without changing it
+#   passist-ctl ask "text"      send a typed message (the answer is spoken and saved like any other turn)
+#   passist-ctl panel [open|close|toggle|state]   the chat panel (default: toggle; brings it here if it is on another workspace)
+set -euo pipefail
+command -v omarchy-shell >/dev/null 2>&1 || { echo 'omarchy-shell not found' >&2; exit 127; }
+case "${1:-}" in
+  toggle-voice|live-toggle) exec omarchy-shell passist toggleVoice ;;
+  voice-state) exec omarchy-shell passist voiceState ;;
+  ask) shift; [[ $# -gt 0 ]] || { echo 'usage: passist-ctl ask "text"' >&2; exit 2; }; exec omarchy-shell passist ask "$*" ;;
+  panel) exec omarchy-shell passist panel "${2:-toggle}" ;;
+  *) echo "usage: ${0##*/} toggle-voice|voice-state|ask TEXT|panel [open|close|toggle|state]" >&2; exit 2 ;;
+esac

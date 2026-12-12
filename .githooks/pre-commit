@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Rejects commits that add or grow a code file past the hard line limit (see AGENTS.md).
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+exec node scripts/check-file-size.mjs --staged

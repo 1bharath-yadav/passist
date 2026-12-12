@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="155 170 190 160" width="100%" height="100%">
+  <defs>
+    <style>
+      /* Head stays locked vertically (no up/down movement) */
+      .robot-rig {
+        transform-origin: 250px 250px;
+      }
+
+      /*
+        3-second active master loop:
+        - Continuous lively saccadic glances (left, right, down, center)
+      */
+      @keyframes eyesGazeCycle {
+        0%, 5% {
+          transform: translate(0px, 0px) scale(1, 1);
+        }
+        /* Snappy glance LEFT */
+        10%, 28% {
+          transform: translate(-18px, 0px) scale(1, 1);
+        }
+        /* Snappy glance RIGHT */
+        33%, 52% {
+          transform: translate(18px, 0px) scale(1, 1);
+        }
+        /* Unmistakable glance DOWN (pronounced drop + subtle downward lid compression) */
+        57%, 78% {
+          transform: translate(0px, 20px) scale(0.95, 0.82);
+        }
+        /* Quick snap back to center */
+        84%, 100% {
+          transform: translate(0px, 0px) scale(1, 1);
+        }
+      }
+
+      /* Natural blinks timed during glances and active transitions */
+      @keyframes blinkCycle {
+        0%, 28%, 34%, 52%, 58%, 78%, 85%, 100% {
+          transform: scaleY(1);
+        }
+        /* Micro-blink shifting right */
+        31% {
+          transform: scaleY(0.06);
+        }
+        /* Micro-blink shifting down */
+        55% {
+          transform: scaleY(0.06);
+        }
+        /* Recovery blink returning to center */
+        81% {
+          transform: scaleY(0.06);
+        }
+      }
+
+      .eyes-container {
+        animation: eyesGazeCycle 3s cubic-bezier(0.25, 1, 0.5, 1) infinite;
+        transform-origin: 250px 250px;
+      }
+
+      .oval-eye {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: blinkCycle 3s ease-in-out infinite;
+      }
+
+      .right-eye {
+        animation-delay: 0.015s;
+      }
+    </style>
+  </defs>
+
+  <!-- Robot Head Rig (Fixed Position) -->
+  <g class="robot-rig">
+    <!-- Smooth Pill Head Silhouette (Monochrome Omarchy Foreground) -->
+    <rect x="160" y="180" width="180" height="140" rx="70" ry="70" fill="#e4f0fb" />
+
+    <!-- Eye Group -->
+    <g class="eyes-container">
+      <!-- Left Oval Eye -->
+      <ellipse class="oval-eye left-eye" cx="215" cy="250" rx="10" ry="21" fill="#101010" />
+
+      <!-- Right Oval Eye -->
+      <ellipse class="oval-eye right-eye" cx="285" cy="250" rx="10" ry="21" fill="#101010" />
+    </g>
+  </g>
+</svg>
