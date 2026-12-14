@@ -236,17 +236,24 @@ test('status connecting and disconnected clear stale circuit_open voiceState and
     playback: { write() {}, done() {}, clear() {} },
     setCapture: () => {},
   })
+  const lastVoiceStatus = () => lines.findLast(l => l.kind === 'voice_status')
 
-  bridge.onEvent({ type: 'voice.error', code: 'circuit_open', message: 'Upstream failed' })
-  assert.equal(JSON.parse(lines.at(-1)).voiceState, 'unavailable')
-  assert.equal(JSON.parse(lines.at(-1)).voiceError, 'Upstream failed')
+  bridge.onEvent({ type: 'voice.connection', state: 'unavailable', message: 'Circuit open: Upstream failed' })
+  assert.equal(lastVoiceStatus().voiceState, 'circuit_open')
+  assert.equal(lastVoiceStatus().voiceError, 'Circuit open: Upstream failed')
+  assert.equal(bridge.state().voiceState, 'circuit_open')
 
   bridge.status('connecting')
-  assert.equal(JSON.parse(lines.at(-1)).voiceState, 'idle')
-  assert.equal(JSON.parse(lines.at(-1)).voiceError, '')
+  assert.equal(lastVoiceStatus().voiceState, 'idle')
+  assert.equal(lastVoiceStatus().voiceError, '')
+  assert.equal(bridge.state().voiceState, 'idle')
+  assert.equal(bridge.state().voiceError, '')
 
-  bridge.onEvent({ type: 'voice.error', code: 'circuit_open', message: 'Upstream failed again' })
+  bridge.onEvent({ type: 'voice.connection', state: 'unavailable', message: 'Circuit open: Upstream failed again' })
+  assert.equal(lastVoiceStatus().voiceState, 'circuit_open')
   bridge.status('disconnected')
-  assert.equal(JSON.parse(lines.at(-1)).voiceState, 'idle')
-  assert.equal(JSON.parse(lines.at(-1)).voiceError, '')
+  assert.equal(lastVoiceStatus().voiceState, 'idle')
+  assert.equal(lastVoiceStatus().voiceError, '')
+  assert.equal(bridge.state().voiceState, 'idle')
+  assert.equal(bridge.state().voiceError, '')
 })
