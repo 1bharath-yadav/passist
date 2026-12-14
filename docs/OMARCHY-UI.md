@@ -1,49 +1,47 @@
 # Passist on Omarchy
 
-The Omarchy integration is a Quickshell plugin backed by one long-lived `passist-client.mjs` process.
+The Omarchy desktop UI (`omarchy-ui/`) provides a clean icon-only bar widget,
+an optional click-through corner Voice HUD, a compact `420x240` floating panel,
+a fuzzy two-stage `/slash` palette, and **Intelligence** settings powered by `qs.Ui`.
 
 ## Component map
 
-| File | Responsibility |
-| --- | --- |
-| `BarWidget.qml` | Robot bar widget, ticker, lazy panel, client process, IPC methods |
-| `AssistantPanel.qml` | Window geometry, sessions, history, prompts, settings, cancellation |
-| `components/ConversationView.qml` | Conversation rendering and scroll behavior |
-| `components/HistoryView.qml` | Session list and selection |
-| `components/PromptBox.qml` | Text entry, send/stop, keyboard handling |
-| `components/SettingsView.qml` | Provider and agent choices |
-| `components/Markdown.js` | Shared display/speech cleanup and rendering helpers |
-| `sync.sh` | Deploys the complete QML/component/asset tree and validates it |
+- `BarWidget.qml`: Compact `Style.bar.iconSlot` widget using `RobotFace.qml` tinted
+  with `Commons.Color` theme tokens. Left-click toggles the panel; right/middle-click
+  toggles voice. Owns the single `passist-client.mjs --start-muted` subprocess and
+  reads `passist-root.txt` (`PASSIST_ROOT` overrides). Lazily creates `AssistantPanel`.
+- `components/VoiceHud.qml` + `HaloEffect.qml` + `Mist.qml`: Click-through (`Region {}`),
+  non-focusable, lock-safe (`!hostWidget.barSessionLocked`) bottom-right status pill
+  shown when enabled in Settings and voice is active or reconnecting.
+- `AssistantPanel.qml`: Floating window (`title: "Passist"`) preserving `420x240`
+  compact geometry and `WindowLayout.qml` (`Ctrl+O` compact / tall / wide cycle).
+  `Escape` steps back or closes `/slash`, returns from subviews, or closes the panel.
+- `components/PanelHeader.qml`: Chat title + New chat, History, Intelligence Settings,
+  and Close buttons.
+- `components/ConversationView.qml`: Clean message list + `ToolCallCard.qml`
+  (expandable args/output without status dots or tier clutter) + offline voice notice
+  banner when fallback text mode is active.
+- `components/PermissionBanner.qml`: Inline confirmation banner above `PromptBox.qml`
+  offering `Allow once`, `Always allow`, and `Deny` for gated tools.
+- `components/PromptBox.qml` + `SlashPalette.qml` + `SlashModel.js`: Input box and
+  send/stop button only, paired with fuzzy `/slash` command & option selection:
+  `/voice`, `/model`, `/agent`, `/mode`, `/tools`, `/hud`, `/new`, `/history`,
+  `/settings`, `/doctor`, `/restart`, `/clear`.
+- `components/HistoryView.qml`: Searchable saved conversation list.
+- `components/SettingsView.qml`: **Intelligence** settings (`Gemini Live`, `Voice model`,
+  `Desktop tools`, `Backend agent`, `Permissions`, `Voice HUD overlay`) and bottom
+  **`Apply & Restart`** button.
 
-The compact panel is 420×240. Ctrl+O cycles compact, right-side vertical, and half-screen layouts. Ctrl+N starts a new chat, Ctrl+H toggles history, Ctrl+, toggles settings, Ctrl+K focuses the composer, and Ctrl+PageUp/PageDown cycles chat, history, and settings. Escape collapses the composer before closing the panel. History lists sessions rather than individual turns.
+## Keybindings & IPC
 
-## Data flow
-
-The bar starts `client/passist-client.mjs` with `--start-muted`. The client connects to `ws://127.0.0.1:3101/api/realtime`, owns the optional audio devices, and emits JSON-lines events to QML.
-
-- Voice control uses `toggleVoice`, `voiceState`, and `receiveTranscript` IPC methods.
-- The bar widget animates active listening only when the client connection is `ready`. If the gateway or client is offline or reconnecting, it indicates "Connecting…" and avoids deceptive listening animations.
-- Panel requests use `send_prompt`, `cancel`, `sessions`, `history`, `get_settings`, and `set_settings` commands over the same client.
-- When the gateway is unreachable or offline, the panel displays reconnection status and resumes automatically once `ready`.
-- Request and session identity checks prevent late results from an older panel state from changing the current view.
-- Completed turns are reconciled with the local session store rather than duplicated in QML.
-
-## Hotkeys and speech
-
-- **Super+H:** `~/.local/bin/passist-ctl toggle-voice`, which toggles microphone capture.
-- **F9:** external OSTT press/release dictation and paste.
-- **Super+Alt+H:** external OSTT agent dispatch through `bin/passist-dispatch.sh`, which calls `omarchy-shell passist ask`.
-- **Speech output:** the existing `~/.local/bin/passist-speak` PTTS helper. It speaks the final answer once, not every streaming delta.
+- `Super+H`: `passist-ctl toggle-voice` (toggle microphone listening/muted)
+- `Super+Alt+H`: `passist-ctl ptt [start|stop|toggle]` (Push-to-Talk) or `passist-dispatch.sh`
+- `passist-ctl panel [open|close|toggle|state]`
+- Inside `AssistantPanel`: `Ctrl+O` cycles window geometry, `Ctrl+L` focuses composer, `Escape` steps back / closes.
 
 ## Deploy and verify
 
 ```bash
-cd ~/projects/passist
 ./omarchy-ui/sync.sh
 omarchy plugin validate ~/.config/omarchy/plugins/omarchy-ai
-omarchy plugin enable io.github.bharath.omarchy-ai --section right
-omarchy restart shell
-hyprctl configerrors
 ```
-
-The source of truth is `omarchy-ui/`. Do not edit `~/.config/omarchy/plugins/omarchy-ai/` directly.
