@@ -10,9 +10,9 @@ export function normalizePermissionMode(value) {
 
 const SHELL_UNSAFE_SYNTAX = /[;\n`&|<>]|\$\(/
 const READ_COMMANDS = new Set([
-  'ls', 'pwd', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'stat',
+  'ls', 'pwd', 'cat', 'head', 'tail', 'wc', 'grep', 'stat',
   'file', 'which', 'type', 'echo', 'printf', 'date', 'uname', 'df', 'free',
-  'ps', 'pgrep', 'ss', 'ip', 'id', 'whoami', 'printenv', 'glint-cli',
+  'ps', 'pgrep', 'ss', 'id', 'whoami', 'printenv', 'glint-cli',
 ])
 const FIND_MUTATING_FLAGS = new Set([
   '-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint', '-fprint0', '-fprintf', '-fls',
@@ -20,6 +20,13 @@ const FIND_MUTATING_FLAGS = new Set([
 const HYPRCTL_READ_SUBCOMMANDS = new Set([
   'clients', 'activewindow', 'workspaces', 'activeworkspace', 'monitors',
   'devices', 'layers', 'version', 'getoption', 'cursorpos', 'binds', 'splash',
+])
+const IP_READ_OBJECTS = new Set([
+  'a', 'addr', 'address', 'l', 'link', 'r', 'ro', 'route', 'n', 'neigh', 'neighbour', 'ru', 'rule', 'maddr', 'mroute',
+])
+const IP_READ_ACTIONS = new Set(['show', 'list', 'lst', 'get'])
+const GIT_BRANCH_READ_FLAGS = new Set([
+  '-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '--show-current', '--list', '--abbrev', '--no-abbrev', '--color', '--no-color',
 ])
 
 function isReadOnlyShellCommand(command) {
@@ -30,8 +37,16 @@ function isReadOnlyShellCommand(command) {
   if (!bin) return false
   if (READ_COMMANDS.has(bin)) return true
   if (bin === 'env') return tokens.length === 1
+  if (bin === 'rg') return !tokens.slice(1).some(t => /^--pre(?:-glob)?(?:=|$)/.test(t))
   if (bin === 'find') return !tokens.slice(1).some(t => FIND_MUTATING_FLAGS.has(t.toLowerCase()))
-  if (bin === 'fd') return !tokens.slice(1).some(t => /^(-[xX]|--exec(?:-batch)?(?:=|$))/.test(t))
+  if (bin === 'fd') return !tokens.slice(1).some(t => /^(?:-[^-]*[xX]|--exec(?:-batch)?(?:=|$))/.test(t))
+  if (bin === 'ip') {
+    const rest = tokens.slice(1)
+    if (rest.some(t => /^(?:-b$|-batch(?:=|$)|--batch(?:=|$))/.test(t))) return false
+    const pos = rest.filter(t => !t.startsWith('-'))
+    if (pos.length === 0 || !IP_READ_OBJECTS.has(pos[0])) return false
+    return pos.length < 2 || IP_READ_ACTIONS.has(pos[1])
+  }
   if (bin === 'hyprctl') {
     const sub = tokens.slice(1).find(t => !t.startsWith('-'))
     return Boolean(sub && HYPRCTL_READ_SUBCOMMANDS.has(sub))
@@ -39,11 +54,13 @@ function isReadOnlyShellCommand(command) {
   if (bin === 'git') {
     const sub = tokens[1]
     if (!['status', 'log', 'diff', 'show', 'branch', 'rev-parse'].includes(sub)) return false
-    if (sub === 'branch' && tokens.slice(2).some(t => /^(-[dDmMcCf]|--delete|--move|--copy)/.test(t))) return false
-    return true
+    if (sub === 'branch') return tokens.slice(2).every(t => GIT_BRANCH_READ_FLAGS.has(t))
+    return !tokens.slice(2).some(t => /^--(?:output(?:=|$)|ext-diff$|exec(?:=|$))/.test(t))
   }
   if (bin === 'systemctl') {
-    const sub = tokens.slice(1).find(t => !t.startsWith('-'))
+    const rest = tokens.slice(1)
+    if (rest.some(t => /^(-[HM]|--(?:host|machine|root)(?:=|$))/.test(t))) return false
+    const sub = rest.find(t => !t.startsWith('-'))
     return sub === 'status' || sub === 'is-active'
   }
   if (bin === 'agent-desktop') return ['snapshot', 'status', 'find', 'get'].includes(tokens[1])

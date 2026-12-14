@@ -4,6 +4,8 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -109,6 +111,40 @@ class PipeWireAudioTests(unittest.TestCase):
       worker = pw.PipeWireWorker(16000, 24000, "full")
       self.assertTrue(worker.aec.enabled)
       self.assertTrue(worker.ducker.enabled)
+
+  def test_close_play_proc_kills_draining_proc_on_clear(self) -> None:
+    worker = pw.PipeWireWorker(16000, 24000, "full")
+    entered_wait = threading.Event()
+    release_wait = threading.Event()
+    killed = threading.Event()
+
+    class FakeProc:
+      def __init__(self) -> None:
+        self.stdin = mock.Mock()
+        self._done = False
+
+      def poll(self):
+        return 0 if self._done else None
+
+      def wait(self, timeout=None):
+        entered_wait.set()
+        release_wait.wait(timeout=1.0)
+        return 0
+
+      def kill(self) -> None:
+        self._done = True
+        killed.set()
+        release_wait.set()
+
+    worker._play_proc = FakeProc()
+    drain_thread = threading.Thread(target=worker._close_play_proc, kwargs={"wait_drain": True})
+    drain_thread.start()
+    self.assertTrue(entered_wait.wait(timeout=1.0))
+
+    worker._close_play_proc(wait_drain=False)
+    drain_thread.join(timeout=1.0)
+    self.assertTrue(killed.is_set())
+    self.assertIsNone(worker._draining_proc)
 
 
 if __name__ == "__main__":

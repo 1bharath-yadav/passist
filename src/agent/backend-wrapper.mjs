@@ -40,20 +40,22 @@ function wrapError(error) {
  */
 export function createSessionScopedBackend({ agent, createWorkRuntime }) {
   const taskScope = new Map() // taskId -> scopedOwnerId
-  const activeSessions = new Map() // ownerId -> sessionId
-  let defaultSessionId = ''
+  const activeSessions = new Map() // `${ownerId}\0${fromSessionId}` -> sessionId
 
-  const setActiveSession = (sessionId, ownerId = '') => {
+  const scopeKey = (ownerId, fromSessionId = '') => `${String(ownerId || '').trim()}\0${String(fromSessionId || '').trim()}`
+
+  const setActiveSession = (sessionId, { ownerId = '', fromSessionId = '' } = {}) => {
     const sid = String(sessionId || '').trim()
     const owner = String(ownerId || '').trim()
-    if (!sid) return
-    if (owner) activeSessions.set(owner, sid)
-    else defaultSessionId = sid
+    if (!sid || !owner) return
+    activeSessions.set(scopeKey(owner, fromSessionId), sid)
   }
 
   const resolveSession = (options = {}) => {
     const owner = String(options.ownerId || '').trim()
-    return (owner && activeSessions.get(owner)) || defaultSessionId || options.sessionId || ''
+    const rawSession = String(options.sessionId || '').trim()
+    if (!owner) return rawSession
+    return activeSessions.get(scopeKey(owner, rawSession)) || rawSession
   }
 
   const remember = (taskId, ownerId) => {

@@ -27,21 +27,28 @@ export function createToolbox({
   sendImage = () => false,
   outDir,
   permissionMode = env.PASSIST_PERMISSION_MODE,
+  enabledTools = env.PASSIST_TOOLS,
   confirm = null,
 } = {}) {
   const context = { home, env, tmp: tmpdir() }
   const shots = outDir ?? join(env.XDG_RUNTIME_DIR || tmpdir(), 'passist', 'shots')
-  const names = enabledNames(env.PASSIST_TOOLS)
-  const tools = [...createFileTools(), createShellTool(), createScreenTool({ sendImage, outDir: shots })]
-    .filter(tool => !names || names.has(tool.definition.name))
-  const byAction = new Map(tools.map(tool => [ACTION_PREFIX + tool.definition.name, tool]))
+  const allTools = [...createFileTools(), createShellTool(), createScreenTool({ sendImage, outDir: shots })]
+  let tools = []
+  let byAction = new Map()
+  const applyEnabledTools = setting => {
+    const names = enabledNames(setting)
+    tools = allTools.filter(tool => !names || names.has(tool.definition.name))
+    byAction = new Map(tools.map(tool => [ACTION_PREFIX + tool.definition.name, tool]))
+  }
+  applyEnabledTools(enabledTools)
   let mode = normalizePermissionMode(permissionMode)
   const sessionAllowed = new Set()
 
   return {
-    definitions: tools.map(tool => tool.definition),
+    get definitions() { return tools.map(tool => tool.definition) },
     setPermissionMode(nextMode) { mode = normalizePermissionMode(nextMode); sessionAllowed.clear() },
     getPermissionMode: () => mode,
+    setEnabledTools(setting) { applyEnabledTools(setting) },
 
     /** GatewayClient `onAction` handler: undefined for actions that are not ours. */
     async handle(event) {

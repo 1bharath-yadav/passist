@@ -227,6 +227,10 @@ Ui.BarWidget {
       var cb = pendingCalls[msg.id]
       delete pendingCalls[msg.id]
       if (typeof cb === "function") cb(msg.result || null, msg.error || "")
+    } else if (msg.kind === "error" && msg.message) {
+      var errText = String(msg.message)
+      console.warn("[Passist] client:", errText)
+      if (panelRef) panelRef.noticeText = errText
     }
   }
 

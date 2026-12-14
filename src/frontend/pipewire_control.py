@@ -198,6 +198,7 @@ class AudioDucker:
       lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=3.0, check=False)
     )
     self._watch_new = watch_new
+    self._state_lock = threading.Lock()
     self._lock = threading.Lock()
     self._saved: dict[str, list[int]] = {}
     self._active = False
@@ -296,47 +297,49 @@ class AudioDucker:
       pass
 
   def start(self) -> int:
-    if self._active:
-      return 0
-    self._active = True
-    self._stop_ev.clear()
-    self.restore_stale()
-    count = self.duck_all()
-    if self.enabled and self._watch_new and shutil.which("pactl"):
-      t = threading.Thread(target=self._watch_loop, daemon=True)
-      self._sub_thread = t
-      t.start()
-    return count
+    with self._state_lock:
+      if self._active:
+        return 0
+      self._active = True
+      self._stop_ev.clear()
+      self.restore_stale()
+      count = self.duck_all()
+      if self.enabled and self._watch_new and shutil.which("pactl"):
+        t = threading.Thread(target=self._watch_loop, daemon=True)
+        self._sub_thread = t
+        t.start()
+      return count
 
   def stop(self) -> None:
-    self._stop_ev.set()
-    self._active = False
-    proc = self._sub_proc
-    self._sub_proc = None
-    if proc is not None and proc.poll() is None:
-      try:
-        proc.terminate()
-        proc.wait(timeout=0.3)
-      except Exception:
+    with self._state_lock:
+      self._stop_ev.set()
+      self._active = False
+      proc = self._sub_proc
+      self._sub_proc = None
+      if proc is not None and proc.poll() is None:
         try:
-          proc.kill()
+          proc.terminate()
+          proc.wait(timeout=0.3)
+        except Exception:
+          try:
+            proc.kill()
+          except Exception:
+            pass
+      sub_t = self._sub_thread
+      self._sub_thread = None
+      if sub_t is not None and sub_t.is_alive():
+        sub_t.join(timeout=0.5)
+      with self._lock:
+        saved = dict(self._saved)
+        self._saved.clear()
+      for sid, orig_vols in saved.items():
+        try:
+          self._restore_entry(sid, orig_vols)
         except Exception:
           pass
-    sub_t = self._sub_thread
-    self._sub_thread = None
-    if sub_t is not None and sub_t.is_alive():
-      sub_t.join(timeout=0.5)
-    with self._lock:
-      saved = dict(self._saved)
-      self._saved.clear()
-    for sid, orig_vols in saved.items():
-      try:
-        self._restore_entry(sid, orig_vols)
-      except Exception:
-        pass
-    sf = self._state_file()
-    if sf is not None:
-      try:
-        sf.unlink(missing_ok=True)
-      except OSError:
-        pass
+      sf = self._state_file()
+      if sf is not None:
+        try:
+          sf.unlink(missing_ok=True)
+        except OSError:
+          pass

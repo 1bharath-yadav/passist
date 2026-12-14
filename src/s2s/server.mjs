@@ -82,6 +82,16 @@ export function createS2SServer(options = {}) {
     let currentSpeechItemId = ''
     let manualAudioChunks = []
 
+    const appendHistory = item => {
+      session.history.push({ id: item.id, item })
+      if (session.history.length > 64) {
+        session.history.splice(0, session.history.length - 64)
+        while (session.history.length && session.history[0].item?.type === 'function_call_output') {
+          session.history.shift()
+        }
+      }
+    }
+
     const send = event => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event))
     }
@@ -121,7 +131,9 @@ export function createS2SServer(options = {}) {
         ? responseReq.output_modalities
         : Array.isArray(responseReq?.modalities) ? responseReq.modalities : ['audio', 'text']
       const wantAudio = modalities.includes('audio')
-      const state = { responseId, abort, cancelled: false }
+      let resolveDone
+      const done = new Promise(resolve => { resolveDone = resolve })
+      const state = { responseId, abort, cancelled: false, done }
       activeResponse = state
 
       send({
@@ -242,7 +254,7 @@ export function createS2SServer(options = {}) {
             })
           }
           send({ type: 'response.output_item.done', response_id: responseId, output_index: 0, item })
-          if (!state.cancelled && fullText) session.history.push({ id: msgItemId, item })
+          if (!state.cancelled && fullText) appendHistory(item)
           outputItems.push(item)
         }
 
@@ -270,13 +282,14 @@ export function createS2SServer(options = {}) {
               arguments: fcItem.arguments,
             })
             send({ type: 'response.output_item.done', response_id: responseId, output_index: outIdx, item: fcItem })
-            session.history.push({ id: fcItemId, item: fcItem })
+            appendHistory(fcItem)
             outputItems.push(fcItem)
             outIdx += 1
           }
         }
 
         if (activeResponse === state) activeResponse = null
+        resolveDone()
         send({
           type: 'response.done',
           response: {
@@ -288,6 +301,7 @@ export function createS2SServer(options = {}) {
         })
       } catch (err) {
         if (activeResponse === state) activeResponse = null
+        resolveDone()
         if (!state.cancelled) {
           log(`s2s response error: ${err?.message || err}`)
           send({ type: 'error', error: { code: 's2s_backend_error', message: err?.message || String(err) } })
@@ -302,17 +316,18 @@ export function createS2SServer(options = {}) {
     const transcribeAndEmitUserTurn = async (pcm, itemId) => {
       try {
         const transcript = await stt.transcribe(pcm, { sampleRate: 16000 })
-        if (!transcript) return
+        if (!transcript || ws.readyState !== ws.OPEN) return
         const item = { id: itemId, type: 'message', role: 'user', content: [{ type: 'input_text', text: transcript }] }
-        session.history.push({ id: itemId, item })
+        appendHistory(item)
         send({
           type: 'conversation.item.input_audio_transcription.completed',
           item_id: itemId,
           content_index: 0,
           transcript,
         })
-        if (session.turnDetection && session.turnDetection.create_response !== false && !activeResponse) {
-          void startResponse({})
+        if (session.turnDetection && session.turnDetection.create_response !== false) {
+          if (activeResponse?.cancelled) await activeResponse.done
+          if (ws.readyState === ws.OPEN && !activeResponse) void startResponse({})
         }
       } catch (err) {
         log(`s2s stt error: ${err?.message || err}`)
@@ -361,8 +376,7 @@ export function createS2SServer(options = {}) {
         send({ type: 'session.updated', session: { id: session.id, model: session.model, type: 'realtime' } })
       } else if (msg.type === 'conversation.item.create' && msg.item) {
         const item = { id: msg.item.id || makeId('item'), ...msg.item }
-        session.history.push({ id: item.id, item })
-        if (session.history.length > 64) session.history.splice(0, session.history.length - 64)
+        appendHistory(item)
         send({ type: 'conversation.item.added', item })
       } else if (msg.type === 'conversation.item.delete' && msg.item_id) {
         const idx = session.history.findIndex(entry => entry.id === msg.item_id)

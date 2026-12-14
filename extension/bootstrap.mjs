@@ -76,18 +76,20 @@ const clientEventDefinitions = [
     schema: {
       safeParse: value => (
         value && typeof value === 'object' && !Array.isArray(value)
+        && value.ownerId === undefined
         && isValidSessionId(value.sessionId)
-        && (value.ownerId === undefined || (typeof value.ownerId === 'string' && value.ownerId.length <= 128))
       )
-        ? { success: true, data: value }
+        ? { success: true, data: { sessionId: value.sessionId } }
         : { success: false, error: new Error('invalid session payload') },
     },
     route: 'handle',
     handle(event, effects) {
-      const sessionId = event?.data?.sessionId
-      const ownerId = event?.data?.ownerId || event?.client?.ownerId || event?.ownerId || ''
-      setActiveSession(sessionId, ownerId)
-      effects?.publishClientState?.('session_set', { ok: true, sessionId })
+      const ownerId = String(event?.source?.ownerId || '').trim()
+      const fromSessionId = String(event?.source?.sessionId || '').trim()
+      if (ownerId) {
+        setActiveSession(event.data.sessionId, { ownerId, fromSessionId })
+      }
+      effects?.publishClientState?.('session_set', { ok: true, sessionId: event.data.sessionId })
     },
   },
 ]

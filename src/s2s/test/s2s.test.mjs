@@ -182,3 +182,62 @@ test('createS2SServer preserves PASSIST_S2S_STT_MODEL over PASSIST_S2S_MODEL', a
     else process.env.PASSIST_S2S_STT_MODEL = prevSttModel
   }
 })
+
+test('S2S server waits for cancelled response unwind on barge-in and trims orphaned tool outputs', async () => {
+  let chatCalls = 0
+  let releaseFirstChat
+  const firstChatBlocked = new Promise(resolve => { releaseFirstChat = resolve })
+  const seenMessages = []
+  const server = createS2SServer({
+    host: '127.0.0.1',
+    port: 0,
+    vad: { minSpeechMs: 60, silenceMs: 120 },
+    sttClient: { async transcribe() { return 'barge in turn' } },
+    ttsClient: { async synthesize() { return Buffer.alloc(0) } },
+    async *streamChat({ messages }) {
+      chatCalls += 1
+      seenMessages.push(messages)
+      if (chatCalls === 1) {
+        yield { type: 'text', delta: 'first ' }
+        await firstChatBlocked
+        return
+      }
+      yield { type: 'text', delta: 'second reply' }
+    },
+  })
+  const addr = await server.start()
+  try {
+    const ws = new WebSocket(`ws://${addr.host}:${addr.port}${addr.path}`)
+    const events = []
+    await new Promise((resolve, reject) => {
+      ws.once('error', reject)
+      ws.on('message', raw => {
+        const ev = JSON.parse(String(raw))
+        events.push(ev)
+        if (ev.type === 'session.created') {
+          ws.send(JSON.stringify({ type: 'session.update', session: { turn_detection: { type: 'server_vad', create_response: true } } }))
+          for (let i = 0; i < 32; i += 1) {
+            ws.send(JSON.stringify({ type: 'conversation.item.create', item: { id: `fc_${i}`, type: 'function_call', call_id: `c_${i}`, name: 'shell', arguments: '{}' } }))
+            ws.send(JSON.stringify({ type: 'conversation.item.create', item: { id: `fco_${i}`, type: 'function_call_output', call_id: `c_${i}`, output: 'ok' } }))
+          }
+          ws.send(JSON.stringify({ type: 'conversation.item.create', item: { id: 'u_seed', type: 'message', role: 'user', content: [{ type: 'input_text', text: 'start' }] } }))
+          ws.send(JSON.stringify({ type: 'response.create' }))
+        } else if (ev.type === 'response.output_text.delta' && ev.delta === 'first ') {
+          const voiced = makeSinePcm16(300, 16000, 40, 0.35).toString('base64')
+          const quiet = Buffer.alloc(16000 * 0.04 * 2).toString('base64')
+          for (let i = 0; i < 3; i += 1) ws.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: voiced }))
+          for (let i = 0; i < 4; i += 1) ws.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: quiet }))
+          setTimeout(releaseFirstChat, 40)
+        } else if (ev.type === 'response.done' && ev.response?.status === 'completed') {
+          resolve()
+        }
+      })
+    })
+    ws.close()
+    assert.equal(chatCalls, 2)
+    assert.notEqual(seenMessages[0][0].role, 'tool')
+    assert.ok(events.some(e => e.type === 'response.output_text.delta' && e.delta === 'second reply'))
+  } finally {
+    await server.stop()
+  }
+})

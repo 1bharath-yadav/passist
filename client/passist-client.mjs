@@ -55,7 +55,6 @@ let healthSnapshot = null
 let client = null
 let audio = null
 let bridge = null
-let connectedSessionId = null
 
 const publishActiveSession = sessionId => client?.request(GatewayClientProtocolEvent.CLIENT_EVENT_PUBLISH, {
   name: 'passist.session.set',
@@ -89,8 +88,11 @@ function requestApproval(permission) {
   })
 }
 
+const resolvedEnabledTools = () => (currentSettings?.tools ? currentSettings.tools : process.env.PASSIST_TOOLS)
+
 const toolbox = createToolbox({
   permissionMode,
+  enabledTools: resolvedEnabledTools(),
   sendImage: image => Boolean(client?.supports?.(GatewayClientCapability.INPUT_IMAGE_BUFFER) && client?.send({ type: GatewayClientEvent.IMAGE_APPEND, image })),
   confirm: req => requestApproval(req),
 })
@@ -160,9 +162,10 @@ async function restartGatewayServices(written) {
   permissionMode = currentSettings?.permissionMode || permissionMode
   sessionBackendAllowed = false
   toolbox.setPermissionMode(permissionMode)
+  toolbox.setEnabledTools(resolvedEnabledTools())
   adapter.setModel(activeModelAttribution())
   audio?.configure?.({ captureRate: inputSampleRate(), duplex })
-  connect(adapter.activeSessionId(), { force: true })
+  connect(adapter.activeSessionId())
   return { restarted: true, health: healthSnapshot }
 }
 
@@ -182,10 +185,6 @@ const adapter = createUiAdapter({
   settings: { catalogs: settingsCatalogs, intelligence: true },
   onSessionChange: sessionId => {
     publishActiveSession(sessionId)
-    if (sessionId !== connectedSessionId) {
-      bridge.status('connecting')
-      connect(sessionId)
-    }
   },
   getOllamaModels: () => lastProbe?.ollama?.models || [],
   interrupt: () => bridge.command({ cmd: 'interrupt' }),
@@ -198,10 +197,13 @@ const adapter = createUiAdapter({
       const res = await client.request('task.create', { message: { parts: [{ type: 'text', text }] } })
       return { ok: true, taskId: res?.task?.id }
     }
+    if (!lastProbe?.ollama?.reachable || !lastProbe.ollama.models?.length) {
+      lastProbe = await probeEnvironment({ gatewayUrl: httpOrigin }).catch(() => lastProbe)
+    }
     if (lastProbe?.ollama?.reachable) {
       const installed = lastProbe.ollama.models || []
       const configured = currentSettings?.voiceModel
-      const targetModel = (configured && (currentSettings?.provider === 'speech-to-speech' || installed.includes(configured)))
+      const targetModel = (configured && (installed.includes(configured) || (!installed.length && currentSettings?.provider === 'speech-to-speech')))
         ? configured
         : (installed[0] || 'gemma4:e2b')
       void runDirectOllamaTurn({
@@ -308,9 +310,7 @@ function handleBackendPermissionEvent(event) {
   }).catch(() => {})
 }
 
-function connect(sessionId, { force = false } = {}) {
-  if (!force && connectedSessionId === sessionId && client) return
-  connectedSessionId = sessionId
+function connect(sessionId) {
   const previous = client
   client = null
   previous?.stop()
@@ -323,6 +323,7 @@ function connect(sessionId, { force = false } = {}) {
     clientVersion: '0.5.0',
     clientInstanceId,
     clientLabel: 'Passist',
+    takeover: false,
     capabilities: [
       GatewayClientCapability.INPUT_AUDIO, GatewayClientCapability.INPUT_TEXT,
       GatewayClientCapability.PLAYBACK_RECEIPTS, GatewayClientCapability.TASK_COMMANDS,
@@ -343,7 +344,7 @@ function connect(sessionId, { force = false } = {}) {
     onStatus: status => {
       if (client !== instance) return
       if (status.state === 'ready') {
-        publishActiveSession(sessionId)
+        publishActiveSession(adapter.activeSessionId())
         fetchHealth().then(h => {
           if (h && client === instance) {
             adapter.setModel(activeModelAttribution())

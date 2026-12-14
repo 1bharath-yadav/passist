@@ -57,6 +57,7 @@ class PipeWireWorker:
     self._play_lock = threading.Lock()
     self._play_queue: queue.Queue[tuple[str, object]] = queue.Queue()
     self._play_proc: subprocess.Popen[bytes] | None = None
+    self._draining_proc: subprocess.Popen[bytes] | None = None
     self._cap_proc: subprocess.Popen[bytes] | None = None
     self._cap_thread: threading.Thread | None = None
     self._cap_stop = threading.Event()
@@ -95,24 +96,43 @@ class PipeWireWorker:
     )
 
   def _close_play_proc(self, wait_drain: bool = True) -> None:
-    with self._play_lock:
-      proc = self._play_proc
-      self._play_proc = None
-    if proc is None:
-      return
-    try:
-      if proc.stdin is not None:
-        proc.stdin.close()
-    except OSError:
-      pass
     if wait_drain:
-      proc.wait()
-    elif proc.poll() is None:
+      with self._play_lock:
+        proc = self._play_proc
+        self._play_proc = None
+        if proc is not None:
+          self._draining_proc = proc
+      if proc is None:
+        return
       try:
-        proc.kill()
-        proc.wait(timeout=0.2)
-      except Exception:
+        if proc.stdin is not None:
+          proc.stdin.close()
+      except OSError:
         pass
+      try:
+        proc.wait()
+      finally:
+        with self._play_lock:
+          if self._draining_proc is proc:
+            self._draining_proc = None
+      return
+
+    with self._play_lock:
+      procs = [p for p in (self._play_proc, self._draining_proc) if p is not None]
+      self._play_proc = None
+      self._draining_proc = None
+    for proc in procs:
+      try:
+        if proc.stdin is not None:
+          proc.stdin.close()
+      except OSError:
+        pass
+      if proc.poll() is None:
+        try:
+          proc.kill()
+          proc.wait(timeout=0.2)
+        except Exception:
+          pass
 
   def _playback_loop(self) -> None:
     started_ids: set[str] = set()

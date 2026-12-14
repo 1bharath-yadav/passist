@@ -81,8 +81,11 @@ test('session-scoped backend isolates coordinator ownerId by Passist sessionId',
 
   await backendRuntime.run('hello', { ownerId: 'voice', sessionId: 's-alpha', taskId: 't-1' })
   await backendRuntime.run('world', { ownerId: 'voice', sessionId: 's-beta', taskId: 't-2' })
-  setActiveSession('s-gamma')
+  setActiveSession('s-gamma', { ownerId: 'voice', fromSessionId: 's-alpha' })
+  setActiveSession('s-ignored')
   await backendRuntime.run('switched', { ownerId: 'voice', sessionId: 's-alpha', taskId: 't-3' })
+  await backendRuntime.run('other-session', { ownerId: 'voice', sessionId: 's-beta', taskId: 't-4' })
+  await backendRuntime.run('other-owner', { ownerId: 'cli', sessionId: 's-alpha', taskId: 't-5' })
   await backendRuntime.cancel('t-1', { ownerId: 'voice' })
   backendRuntime.status('t-2', { ownerId: 'voice' })
 
@@ -90,6 +93,8 @@ test('session-scoped backend isolates coordinator ownerId by Passist sessionId',
     'voice::s-alpha',
     'voice::s-beta',
     'voice::s-gamma',
+    'voice::s-beta',
+    'cli::s-alpha',
     'cancel:voice::s-alpha',
     'status:voice::s-beta',
   ])
