@@ -62,6 +62,10 @@ Item {
         return String(catalog[i].provider)
       }
     }
+    var installed = envProbe && envProbe.ollama && Array.isArray(envProbe.ollama.models) ? envProbe.ollama.models : []
+    for (var j = 0; j < installed.length; j++) {
+      if (String(installed[j] || "") === draftVoiceModel) return "speech-to-speech"
+    }
     var curProvider = settings && settings.provider ? String(settings.provider) : ""
     if (curProvider && curProvider !== "google") return curProvider
     return "speech-to-speech"

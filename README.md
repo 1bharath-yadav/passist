@@ -62,7 +62,7 @@ passist-ctl restart
 - `extension/` — Passist-owned gateway boot (`server.mjs`, `bootstrap.mjs`, `register.mjs`)
 - `src/s2s/` — Loopback OpenAI GA `/v1/realtime` server (`VAD + STT + Ollama + TTS`)
 - `src/agent/` — Provider/model catalog, circuit breaker, error normalizer, ACP session scoping, probes, `config.env` writer
-- `src/session/` — Turn aggregator and durable JSONL/SQLite session storage
+- `src/session/` — Turn aggregator and durable per-session JSON files (`index.json`)
 - `src/frontend/` — PipeWire AEC audio supervisor, JSON-lines bridge, Ollama fallback, UI adapter
 - `src/tools/` — Unified `ask | ask-higher-risk | yolo` policy & client tools (`read_file`, `write_file`, `shell`, `screenshot`)
 - `client/` — Persistent `passist-client.mjs` bridge spawned once per bar widget
@@ -87,4 +87,4 @@ git diff --exit-code vendor/qwen-audio-agent
 
 ## License
 
-MIT
+Apache-2.0

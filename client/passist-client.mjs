@@ -332,6 +332,7 @@ function connect(sessionId) {
   previous?.stop()
   const url = new URL(wsUrl)
   url.searchParams.set('sessionId', sessionId)
+  const unmuted = !(bridge ? bridge.isMuted() : startMuted)
   const instance = new GatewayClient({
     url: url.toString(),
     createSocket: target => new WebSocket(target),
@@ -353,8 +354,8 @@ function connect(sessionId) {
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     configure: {
       voiceEnabled: !textOnly,
-      inputEnabled: !startMuted && !textOnly,
-      outputEnabled: !startMuted && !textOnly,
+      inputEnabled: unmuted && !textOnly,
+      outputEnabled: unmuted && !textOnly,
       textOnly,
     },
     onStatus: status => {

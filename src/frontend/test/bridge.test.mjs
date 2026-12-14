@@ -226,3 +226,27 @@ test('ptt release stops mic capture without dropping incoming reply audio', asyn
   bridge.onEvent({ type: 'audio.delta', audio: 'BBB=', sampleRate: 24000, responseId: 'r-muted' })
   assert.equal(played.filter(p => p[0] === 'write').length, 1, 'explicit mute still drops reply audio')
 })
+
+test('status connecting and disconnected clear stale circuit_open voiceState and voiceError', () => {
+  const lines = []
+  const bridge = createBridge({
+    send: () => true,
+    request: async () => ({}),
+    emit: l => lines.push(l),
+    playback: { write() {}, done() {}, clear() {} },
+    setCapture: () => {},
+  })
+
+  bridge.onEvent({ type: 'voice.error', code: 'circuit_open', message: 'Upstream failed' })
+  assert.equal(JSON.parse(lines.at(-1)).voiceState, 'unavailable')
+  assert.equal(JSON.parse(lines.at(-1)).voiceError, 'Upstream failed')
+
+  bridge.status('connecting')
+  assert.equal(JSON.parse(lines.at(-1)).voiceState, 'idle')
+  assert.equal(JSON.parse(lines.at(-1)).voiceError, '')
+
+  bridge.onEvent({ type: 'voice.error', code: 'circuit_open', message: 'Upstream failed again' })
+  bridge.status('disconnected')
+  assert.equal(JSON.parse(lines.at(-1)).voiceState, 'idle')
+  assert.equal(JSON.parse(lines.at(-1)).voiceError, '')
+})

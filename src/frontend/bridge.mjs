@@ -206,10 +206,15 @@ export function createBridge({
         voiceReady = false
         capture(false)
       }
+      if (state === 'connecting') {
+        voiceState = 'idle'
+        voiceError = ''
+      }
       if (['unavailable', 'disconnected', 'failed'].includes(state)) {
         gatewayConnected = false
         voiceReady = false
         voiceState = 'idle'
+        if (state === 'disconnected') voiceError = ''
         clearLinger()
         emit({ kind: 'status', state: 'offline', ...detail })
         emitVoiceStatus()
