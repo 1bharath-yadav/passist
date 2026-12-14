@@ -29,7 +29,7 @@ const DENIED_COMMANDS = [
   [/\b(curl|wget)\b[^\n|;]*\|\s*(sudo\s+)?(ba|z)?sh\b/, 'piping a download into a shell'],
   [/\bbase64\b[^\n|;]*\|\s*(sudo\s+)?(ba|z)?sh\b/, 'executing decoded shell payloads'],
   [/\bsudo\b/, 'using sudo'],
-  [/qwaudio[^\n]*config\.env|\.ssh\/id_|\.git-credentials|\.netrc\b|\.config\/gh\/hosts|\.local\/share\/keyrings|\.aws\/credentials|\.gnupg\/|\.password-store\b/, 'reading credential files'],
+  [/qwaudio[^\n]*config\.env|\.ssh\/|\.gnupg\/|\.aws\/|\.config\/gh\/|\.local\/share\/keyrings|\.password-store\b|\.(?:netrc|npmrc|pypirc|git-credentials)\b|\.docker\/config\.json\b|(?:^|[\s/"'~])\.env(?:\.(?!example\b|sample\b|template\b)[\w.-]+)?(?=$|[\s"';|&])|(?:^|[\s/"'~])id_(?:rsa|ed25519|ecdsa)\b/, 'reading credential files'],
 ]
 
 export function expandPath(input, home) {

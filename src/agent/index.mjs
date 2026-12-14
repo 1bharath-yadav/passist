@@ -13,7 +13,6 @@ export { createCloseReasonGuard, createRealtimeCircuitBreaker } from './close-re
 export { classifyErrorCode, normalizeErrorMessage } from './error-normalizer.mjs'
 export { createSessionScopedBackend, isLoopbackUrl, scopedOwnerId } from './backend-wrapper.mjs'
 export {
-  ALWAYS_FULL_PERMISSION_AGENTS,
   buildVoiceModelOptions,
   CLOUD_VOICE_MODELS,
   LOCAL_S2S_MODELS,

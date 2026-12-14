@@ -49,6 +49,7 @@ const joinSegments = parts => [...parts].reduce(
 )
 
 export function createTurnAggregator({ model = null, now = () => Date.now() } = {}) {
+  let defaultModel = model
   let current = null
   const background = new Map()
   let cancelledEcho = null
@@ -128,7 +129,7 @@ export function createTurnAggregator({ model = null, now = () => Date.now() } = 
   }
 
   function beginTextTurn({ sessionId, text }) {
-    open(freshTurn({ sessionId, text, model }))
+    open(freshTurn({ sessionId, text, model: defaultModel }))
     return snapshot()
   }
 
@@ -177,7 +178,7 @@ export function createTurnAggregator({ model = null, now = () => Date.now() } = 
         return snapshot()
       }
 
-      const turn = freshTurn({ sessionId: context.sessionId ?? null, text, model })
+      const turn = freshTurn({ sessionId: context.sessionId ?? null, text, model: defaultModel })
       if (event.turnId) turn.gatewayTurnId = event.turnId
       open(turn)
       return snapshot()
@@ -270,6 +271,7 @@ export function createTurnAggregator({ model = null, now = () => Date.now() } = 
     failCurrent,
     abandon,
     isOpen,
+    setModel(nextModel) { defaultModel = nextModel ?? null },
     snapshot: () => snapshot(),
   }
 }

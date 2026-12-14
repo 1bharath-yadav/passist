@@ -85,8 +85,6 @@ export const PROVIDER_META = Object.freeze({
   },
 })
 
-export const ALWAYS_FULL_PERMISSION_AGENTS = new Set(['pi'])
-
 export function buildVoiceModelOptions({ ollamaModels = [], providers = [] } = {}) {
   const seen = new Set()
   const items = []

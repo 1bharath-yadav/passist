@@ -55,6 +55,12 @@ let healthSnapshot = null
 let client = null
 let audio = null
 let bridge = null
+let connectedSessionId = null
+
+const publishActiveSession = sessionId => client?.request(GatewayClientProtocolEvent.CLIENT_EVENT_PUBLISH, {
+  name: 'passist.session.set',
+  data: { sessionId },
+}).catch(() => {})
 
 async function fetchHealth() {
   try {
@@ -97,10 +103,22 @@ const sink = () => audio || {
 const playback = createPlayback({
   audioSink: { write: (...a) => sink().write(...a), done: id => sink().done(id), clear: () => sink().clear?.() },
   onError: fail,
-  onStarted: responseId => send({ type: GatewayClientEvent.PLAYBACK_STARTED, responseId }),
-  onEnded: responseId => send({ type: GatewayClientEvent.PLAYBACK_ENDED, responseId }),
-  onCancelled: responseId => send({ type: GatewayClientEvent.PLAYBACK_CANCELLED, responseId }),
-  onIdle: () => bridge?.onPlaybackIdle(),
+  onStarted: responseId => {
+    emit({ kind: 'status', state: 'audio_status', speaking: true })
+    send({ type: GatewayClientEvent.PLAYBACK_STARTED, responseId })
+  },
+  onEnded: responseId => {
+    emit({ kind: 'status', state: 'audio_status', speaking: false })
+    send({ type: GatewayClientEvent.PLAYBACK_ENDED, responseId })
+  },
+  onCancelled: responseId => {
+    emit({ kind: 'status', state: 'audio_status', speaking: false })
+    send({ type: GatewayClientEvent.PLAYBACK_CANCELLED, responseId })
+  },
+  onIdle: () => {
+    emit({ kind: 'status', state: 'audio_status', speaking: false })
+    bridge?.onPlaybackIdle()
+  },
 })
 
 bridge = createBridge({
@@ -112,16 +130,22 @@ bridge = createBridge({
   },
 })
 
-async function restartGatewayServices() {
+async function restartGatewayServices(written) {
+  currentSettings = (written && written.provider)
+    ? written
+    : await readIntelligenceSettings({ catalogs: settingsCatalogs, ollamaModels: lastProbe?.ollama?.models || [] }).catch(() => currentSettings)
   if (process.platform === 'linux') {
-    const units = ['passist.service']
-    if (currentSettings?.provider === 'speech-to-speech') {
-      const check = await execFileAsync('systemctl', ['--user', 'cat', 'passist-s2s.service']).then(() => true).catch(() => false)
-      if (check) units.unshift('passist-s2s.service')
+    const hasS2SUnit = await execFileAsync('systemctl', ['--user', 'cat', 'passist-s2s.service']).then(() => true).catch(() => false)
+    if (hasS2SUnit) {
+      if (currentSettings?.provider === 'speech-to-speech') {
+        await execFileAsync('systemctl', ['--user', 'enable', '--now', 'passist-s2s.service']).catch(() => {})
+        await execFileAsync('systemctl', ['--user', 'restart', 'passist-s2s.service']).catch(() => {})
+      } else {
+        const s2sActive = await execFileAsync('systemctl', ['--user', 'is-active', '--quiet', 'passist-s2s.service']).then(() => true).catch(() => false)
+        if (s2sActive) await execFileAsync('systemctl', ['--user', 'stop', 'passist-s2s.service']).catch(() => {})
+      }
     }
-    for (const unit of units) {
-      await execFileAsync('systemctl', ['--user', 'restart', unit]).catch(() => {})
-    }
+    await execFileAsync('systemctl', ['--user', 'restart', 'passist.service']).catch(() => {})
   } else if (process.platform === 'darwin') {
     const uid = typeof process.getuid === 'function' ? process.getuid() : ''
     await execFileAsync('launchctl', ['kickstart', '-k', `gui/${uid}/app.passist.assistant`]).catch(() => {})
@@ -132,11 +156,13 @@ async function restartGatewayServices() {
     await new Promise(r => setTimeout(r, 350))
   }
   currentSettings = await readIntelligenceSettings({ catalogs: settingsCatalogs, ollamaModels: lastProbe?.ollama?.models || [] }).catch(() => currentSettings)
+  duplex = process.env.PASSIST_DUPLEX === 'half' ? 'half' : (currentSettings?.duplex || 'full')
   permissionMode = currentSettings?.permissionMode || permissionMode
   sessionBackendAllowed = false
   toolbox.setPermissionMode(permissionMode)
-  audio?.configure?.({ captureRate: inputSampleRate(), duplex: currentSettings?.duplex || duplex })
-  connect(adapter.activeSessionId())
+  adapter.setModel(activeModelAttribution())
+  audio?.configure?.({ captureRate: inputSampleRate(), duplex })
+  connect(adapter.activeSessionId(), { force: true })
   return { restarted: true, health: healthSnapshot }
 }
 
@@ -154,6 +180,13 @@ const adapter = createUiAdapter({
   activeSessionPath,
   initialSessionId: await readActiveSession(activeSessionPath),
   settings: { catalogs: settingsCatalogs, intelligence: true },
+  onSessionChange: sessionId => {
+    publishActiveSession(sessionId)
+    if (sessionId !== connectedSessionId) {
+      bridge.status('connecting')
+      connect(sessionId)
+    }
+  },
   getOllamaModels: () => lastProbe?.ollama?.models || [],
   interrupt: () => bridge.command({ cmd: 'interrupt' }),
   cancelTask: taskId => client?.request('task.cancel', { task_id: taskId }),
@@ -166,7 +199,11 @@ const adapter = createUiAdapter({
       return { ok: true, taskId: res?.task?.id }
     }
     if (lastProbe?.ollama?.reachable) {
-      const targetModel = currentSettings?.voiceModel || lastProbe.ollama.models[0] || 'gemma4:e2b'
+      const installed = lastProbe.ollama.models || []
+      const configured = currentSettings?.voiceModel
+      const targetModel = (configured && (currentSettings?.provider === 'speech-to-speech' || installed.includes(configured)))
+        ? configured
+        : (installed[0] || 'gemma4:e2b')
       void runDirectOllamaTurn({
         text, model: targetModel, baseUrl: lastProbe.ollama.url,
         onEvent: event => adapter.onGatewayEvent(event),
@@ -271,7 +308,9 @@ function handleBackendPermissionEvent(event) {
   }).catch(() => {})
 }
 
-function connect(sessionId) {
+function connect(sessionId, { force = false } = {}) {
+  if (!force && connectedSessionId === sessionId && client) return
+  connectedSessionId = sessionId
   const previous = client
   client = null
   previous?.stop()
@@ -284,7 +323,6 @@ function connect(sessionId) {
     clientVersion: '0.5.0',
     clientInstanceId,
     clientLabel: 'Passist',
-    takeover: true,
     capabilities: [
       GatewayClientCapability.INPUT_AUDIO, GatewayClientCapability.INPUT_TEXT,
       GatewayClientCapability.PLAYBACK_RECEIPTS, GatewayClientCapability.TASK_COMMANDS,
@@ -305,8 +343,12 @@ function connect(sessionId) {
     onStatus: status => {
       if (client !== instance) return
       if (status.state === 'ready') {
+        publishActiveSession(sessionId)
         fetchHealth().then(h => {
-          if (h && client === instance) audio?.configure?.({ captureRate: inputSampleRate() })
+          if (h && client === instance) {
+            adapter.setModel(activeModelAttribution())
+            audio?.configure?.({ captureRate: inputSampleRate() })
+          }
         }).catch(() => {})
       }
       const errMsg = status.error ? normalizeErrorMessage(status.error.message || status.error.type || status.error) : ''

@@ -277,3 +277,12 @@ test('open_session adopts the panel session first, and only changed sessions not
     assert.deepEqual(t.changes, ['b', 'c'])
   } finally { await t.cleanup() }
 })
+
+test('setModel updates model attribution on subsequent turns', async () => {
+  const t = await setup()
+  try {
+    t.adapter.setModel('lfm3-omni:latest')
+    await t.call({ cmd: 'send_prompt', id: 'm1', text: 'hi', session_id: 's1' })
+    assert.equal(t.voice().at(-1).model, 'lfm3-omni:latest')
+  } finally { await t.cleanup() }
+})

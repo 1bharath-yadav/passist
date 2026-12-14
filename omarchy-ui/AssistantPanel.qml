@@ -359,12 +359,16 @@ FloatingWindow {
   }
 
   function cancelRequest(showNotice) {
-    if (activeRequestId.length > 0) {
+    if (activeRequestId.length > 0 || (showNotice !== false && (busy || activeVoiceEventId.length > 0))) {
       hostCall({ cmd: "cancel", id: activeRequestId, session_id: sessionId })
     }
     busy = false
     pendingTurn = null
     activeRequestId = ""
+    activeVoiceEventId = ""
+    activeVoiceSessionId = ""
+    voicePendingText = ""
+    streamStatus = ""
     if (showNotice) noticeText = "Cancelled."
   }
 

@@ -30,7 +30,6 @@ const INTELLIGENCE_KEYS = new Set([
   'geminiLive',
   'voiceModel',
   's2sUrl',
-  'backendModel',
   'toolsEnabled',
   'tools',
   'permissionMode',
@@ -244,6 +243,7 @@ export function createUiAdapter({
     },
 
     activeSessionId: () => activeSession,
+    setModel: nextModel => aggregator.setModel(nextModel),
     idle: () => chain,
   }
 }

@@ -10,9 +10,16 @@ export function normalizePermissionMode(value) {
 
 const SHELL_UNSAFE_SYNTAX = /[;\n`&|<>]|\$\(/
 const READ_COMMANDS = new Set([
-  'ls', 'pwd', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'fd', 'stat',
+  'ls', 'pwd', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'stat',
   'file', 'which', 'type', 'echo', 'printf', 'date', 'uname', 'df', 'free',
-  'ps', 'pgrep', 'ss', 'ip', 'id', 'whoami', 'env', 'printenv', 'hyprctl', 'glint-cli',
+  'ps', 'pgrep', 'ss', 'ip', 'id', 'whoami', 'printenv', 'glint-cli',
+])
+const FIND_MUTATING_FLAGS = new Set([
+  '-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint', '-fprint0', '-fprintf', '-fls',
+])
+const HYPRCTL_READ_SUBCOMMANDS = new Set([
+  'clients', 'activewindow', 'workspaces', 'activeworkspace', 'monitors',
+  'devices', 'layers', 'version', 'getoption', 'cursorpos', 'binds', 'splash',
 ])
 
 function isReadOnlyShellCommand(command) {
@@ -22,8 +29,23 @@ function isReadOnlyShellCommand(command) {
   const bin = tokens[0]?.replace(/^.*\//, '')
   if (!bin) return false
   if (READ_COMMANDS.has(bin)) return true
-  if (bin === 'git') return ['status', 'log', 'diff', 'show', 'branch', 'rev-parse'].includes(tokens[1])
-  if (bin === 'systemctl') return tokens.includes('status') || tokens.includes('is-active')
+  if (bin === 'env') return tokens.length === 1
+  if (bin === 'find') return !tokens.slice(1).some(t => FIND_MUTATING_FLAGS.has(t.toLowerCase()))
+  if (bin === 'fd') return !tokens.slice(1).some(t => /^(-[xX]|--exec(?:-batch)?(?:=|$))/.test(t))
+  if (bin === 'hyprctl') {
+    const sub = tokens.slice(1).find(t => !t.startsWith('-'))
+    return Boolean(sub && HYPRCTL_READ_SUBCOMMANDS.has(sub))
+  }
+  if (bin === 'git') {
+    const sub = tokens[1]
+    if (!['status', 'log', 'diff', 'show', 'branch', 'rev-parse'].includes(sub)) return false
+    if (sub === 'branch' && tokens.slice(2).some(t => /^(-[dDmMcCf]|--delete|--move|--copy)/.test(t))) return false
+    return true
+  }
+  if (bin === 'systemctl') {
+    const sub = tokens.slice(1).find(t => !t.startsWith('-'))
+    return sub === 'status' || sub === 'is-active'
+  }
   if (bin === 'agent-desktop') return ['snapshot', 'status', 'find', 'get'].includes(tokens[1])
   if (bin === 'ollama') return ['list', 'ps', 'show'].includes(tokens[1])
   if (bin === 'passist-ctl') return ['voice-state', 'doctor', 'models'].includes(tokens[1]) && !tokens.includes('pull') && !tokens.includes('use')

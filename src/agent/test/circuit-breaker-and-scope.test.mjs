@@ -62,7 +62,7 @@ test('session-scoped backend isolates coordinator ownerId by Passist sessionId',
     close: async () => {},
   }
 
-  const { backendRuntime } = createSessionScopedBackend({
+  const { backendRuntime, setActiveSession } = createSessionScopedBackend({
     agent: fakeAgent,
     createWorkRuntime: scopedAgent => ({
       run: async (_input, opts) => { seenOwners.push(opts.ownerId); return { ownerId: opts.ownerId, ok: true } },
@@ -81,12 +81,15 @@ test('session-scoped backend isolates coordinator ownerId by Passist sessionId',
 
   await backendRuntime.run('hello', { ownerId: 'voice', sessionId: 's-alpha', taskId: 't-1' })
   await backendRuntime.run('world', { ownerId: 'voice', sessionId: 's-beta', taskId: 't-2' })
+  setActiveSession('s-gamma')
+  await backendRuntime.run('switched', { ownerId: 'voice', sessionId: 's-alpha', taskId: 't-3' })
   await backendRuntime.cancel('t-1', { ownerId: 'voice' })
   backendRuntime.status('t-2', { ownerId: 'voice' })
 
   assert.deepEqual(seenOwners, [
     'voice::s-alpha',
     'voice::s-beta',
+    'voice::s-gamma',
     'cancel:voice::s-alpha',
     'status:voice::s-beta',
   ])

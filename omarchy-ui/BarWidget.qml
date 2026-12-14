@@ -184,7 +184,7 @@ Ui.BarWidget {
       else if (st === "unmuted") voiceMuted = false
       else if (st === "ptt") pttActive = !!msg.active
       else if (st === "audio_status") {
-        speaking = !!msg.speaking
+        if (msg.speaking !== undefined) speaking = !!msg.speaking
         if (msg.inputLevel !== undefined) inputLevel = Number(msg.inputLevel) || 0
         if (msg.outputLevel !== undefined) outputLevel = Number(msg.outputLevel) || 0
       } else if (st === "offline" || st === "connecting" || st === "connected" || st === "ready") {

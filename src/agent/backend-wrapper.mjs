@@ -40,6 +40,21 @@ function wrapError(error) {
  */
 export function createSessionScopedBackend({ agent, createWorkRuntime }) {
   const taskScope = new Map() // taskId -> scopedOwnerId
+  const activeSessions = new Map() // ownerId -> sessionId
+  let defaultSessionId = ''
+
+  const setActiveSession = (sessionId, ownerId = '') => {
+    const sid = String(sessionId || '').trim()
+    const owner = String(ownerId || '').trim()
+    if (!sid) return
+    if (owner) activeSessions.set(owner, sid)
+    else defaultSessionId = sid
+  }
+
+  const resolveSession = (options = {}) => {
+    const owner = String(options.ownerId || '').trim()
+    return (owner && activeSessions.get(owner)) || defaultSessionId || options.sessionId || ''
+  }
 
   const remember = (taskId, ownerId) => {
     const id = String(taskId || '').trim()
@@ -53,7 +68,8 @@ export function createSessionScopedBackend({ agent, createWorkRuntime }) {
     const id = String(taskId || '').trim()
     const mapped = id ? taskScope.get(id) : null
     if (mapped) return mapped
-    if (options.sessionId) return scopedOwnerId(options.ownerId, options.sessionId)
+    const session = resolveSession(options)
+    if (session) return scopedOwnerId(options.ownerId, session)
     return options.ownerId
   }
 
@@ -75,13 +91,16 @@ export function createSessionScopedBackend({ agent, createWorkRuntime }) {
     subscribe: listener => agent.subscribe(listener),
     canRecoverDelegatedWork: task => agent.canRecoverDelegatedWork(task),
     recoverDelegatedWork: (task, options = {}) => {
-      const owner = taskScope.get(task?.id) || scopedOwnerId(task?.ownerId, task?.sessionId)
+      const owner = taskScope.get(task?.id) || scopedOwnerId(task?.ownerId, resolveSession(task))
       return agent.recoverDelegatedWork({ ...task, ownerId: owner }, { ...options, ownerId: owner })
     },
-    uiUrl: (options = {}) => agent.uiUrl({
-      ...options,
-      ownerId: options.sessionId ? scopedOwnerId(options.ownerId, options.sessionId) : options.ownerId,
-    }),
+    uiUrl: (options = {}) => {
+      const session = resolveSession(options)
+      return agent.uiUrl({
+        ...options,
+        ownerId: session ? scopedOwnerId(options.ownerId, session) : options.ownerId,
+      })
+    },
     close: () => agent.close(),
   }
 
@@ -90,7 +109,7 @@ export function createSessionScopedBackend({ agent, createWorkRuntime }) {
   const scopedRuntime = {
     backend: scopedAgent,
     run(input, options = {}) {
-      const owner = scopedOwnerId(options.ownerId, options.sessionId)
+      const owner = scopedOwnerId(options.ownerId, resolveSession(options))
       remember(options.taskId, owner)
       return Promise.resolve().then(() => innerRuntime.run(input, { ...options, ownerId: owner })).catch(err => {
         throw wrapError(err)
@@ -116,5 +135,5 @@ export function createSessionScopedBackend({ agent, createWorkRuntime }) {
     },
   }
 
-  return { agent: scopedAgent, backendRuntime: scopedRuntime, scopedOwnerId, taskScope }
+  return { agent: scopedAgent, backendRuntime: scopedRuntime, scopedOwnerId, taskScope, setActiveSession }
 }

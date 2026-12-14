@@ -42,7 +42,6 @@ export const SETTING_KEYS = Object.freeze({
   realtimeVoice: 'QWEN_AUDIO_REALTIME_VOICE',
   s2sUrl: 'SPEECH_TO_SPEECH_REALTIME_URL',
   s2sModel: 'PASSIST_S2S_MODEL',
-  backendModel: 'QWEN_AUDIO_AGENT_BACKEND_MODEL',
   tools: 'PASSIST_TOOLS',
   permissionMode: 'PASSIST_PERMISSION_MODE',
   backendPermissionMode: 'QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE',
@@ -134,7 +133,6 @@ function describeIntelligence(text, catalogs, ollamaModels = []) {
     geminiLive: base.provider === 'google',
     voiceModel: rawModel,
     s2sUrl,
-    backendModel: readKey(text, SETTING_KEYS.backendModel) || '',
     toolsEnabled: String(toolsRaw || '').trim().toLowerCase() !== 'none',
     tools: toolsRaw ?? '',
     permissionMode: normalizePermissionMode(permRaw),
@@ -293,11 +291,6 @@ export async function writeIntelligenceSettings({ configPath = defaultConfigPath
   if (changes.s2sUrl !== undefined) {
     const url = validateSafeEnvValue(changes.s2sUrl, 's2sUrl')
     after = url ? setKey(after, SETTING_KEYS.s2sUrl, url) : deleteKey(after, SETTING_KEYS.s2sUrl)
-  }
-
-  if (changes.backendModel !== undefined) {
-    const bModel = validateSafeEnvValue(changes.backendModel, 'backendModel')
-    after = bModel ? setKey(after, SETTING_KEYS.backendModel, bModel) : deleteKey(after, SETTING_KEYS.backendModel)
   }
 
   if (changes.toolsEnabled !== undefined || changes.tools !== undefined) {

@@ -60,8 +60,20 @@ test('scrubEnv drops credential-looking variables', () => {
 })
 
 test('shell commands cannot name credential files', () => {
-  for (const command of ['cat ~/.config/qwaudio/config.env', 'cd ~/.config/qwaudio && cat config.env', 'cat ~/.ssh/id_ed25519', 'cat ~/.git-credentials']) {
+  for (const command of [
+    'cat ~/.config/qwaudio/config.env',
+    'cd ~/.config/qwaudio && cat config.env',
+    'cat ~/.ssh/id_ed25519',
+    'cat ~/.git-credentials',
+    'cat ~/.env',
+    'cat ~/.env.local',
+    'cat ~/.npmrc',
+    'cat ~/.pypirc',
+    'cat ~/.docker/config.json',
+    'cat ~/id_ed25519',
+  ]) {
     assert.ok(deniedCommand(command), command)
   }
   assert.equal(deniedCommand('cat ~/.config/qwaudio/glint-guide.md'), null)
+  assert.equal(deniedCommand('cat .env.example'), null)
 })

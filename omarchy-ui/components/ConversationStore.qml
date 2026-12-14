@@ -1,6 +1,4 @@
 import QtQuick
-import Quickshell
-import Quickshell.Io
 import "VoiceTurns.js" as VoiceTurns
 
 // Owns session selection, turn/session history projection, Intelligence settings,
@@ -25,17 +23,7 @@ Item {
   property bool applyPending: false
   property string settingsNote: ""
 
-  FileView {
-    id: activeSessionFile
-    path: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/passist/active-session.json"
-    printErrors: false
-  }
-
   function saveActiveSession() {
-    activeSessionFile.setText(JSON.stringify({
-      session_id: sessionId,
-      updated_at_ms: Date.now()
-    }))
     panel.hostCall({ cmd: "set_session", session_id: sessionId })
   }
 
