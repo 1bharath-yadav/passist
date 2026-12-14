@@ -38,6 +38,13 @@ from pipewire_dsp import (
 PLAYBACK_SAMPLE_RATE = 24000
 
 
+def env_flag(name: str, default: bool = True) -> bool:
+  raw = os.environ.get(name)
+  if raw is None or not raw.strip():
+    return default
+  return raw.strip().lower() not in {"0", "false", "no", "off"}
+
+
 class PipeWireWorker:
   def __init__(self, capture_rate: int, playback_rate: int, duplex: str) -> None:
     self.capture_rate = capture_rate
@@ -56,8 +63,8 @@ class PipeWireWorker:
 
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/passist-{os.getuid()}"
     state_dir = Path(runtime_dir) / "passist"
-    self.aec = PipeWireAEC(enabled=True, state_dir=state_dir)
-    self.ducker = AudioDucker(state_dir=state_dir, duck_pct=12, enabled=True)
+    self.aec = PipeWireAEC(enabled=env_flag("PASSIST_AEC_ENABLE", True), state_dir=state_dir)
+    self.ducker = AudioDucker(state_dir=state_dir, duck_pct=12, enabled=env_flag("PASSIST_DUCK_MEDIA", True))
     self.ducker.restore_stale()
     self.headphones = is_headphone_output()
     self.barge_in = BargeInDetector(headphones=self.headphones)

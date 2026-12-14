@@ -43,7 +43,7 @@ Item {
     if (panel.busy) return
     panel.hostCall({ cmd: "sessions", limit: 40 }, function(result, error) {
       if (error && error.length > 0) return
-      var items = result && Array.isArray(result.sessions) ? result.sessions : []
+      var items = result && Array.isArray(result.items) ? result.items : []
       if (items.length <= 1) return
       var current = -1
       for (var i = 0; i < items.length; i++) {
@@ -62,8 +62,10 @@ Item {
         panel.noticeText = "Could not load saved conversations."
         return
       }
-      var items = result && Array.isArray(result.sessions) ? result.sessions : []
-      var signature = VoiceTurns.signatureForSessions(items) + "|" + sessionQuery
+      var items = result && Array.isArray(result.items) ? result.items : []
+      var signature = JSON.stringify(items.map(function(item) {
+        return [item.session_id, item.title, item.preview, item.updated_at, item.message_count]
+      })) + "|" + sessionQuery
       if (signature !== root.lastSessionsSignature) {
         root.lastSessionsSignature = signature
         root.sessions = items
@@ -81,8 +83,9 @@ Item {
         panel.noticeText = "The assistant is not reachable."
         return
       }
-      var items = result && Array.isArray(result.turns) ? result.turns : []
-      var signature = VoiceTurns.signatureForTurns(items)
+      if (String((result && result.session_id) || requestedSession) !== requestedSession) return
+      var items = result && Array.isArray(result.items) ? result.items : []
+      var signature = VoiceTurns.turnSignature(items)
       if (signature !== root.lastHistorySignature) {
         root.lastHistorySignature = signature
         root.turns = items

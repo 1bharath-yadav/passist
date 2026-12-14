@@ -47,7 +47,6 @@ FloatingWindow {
   property alias gatewaySettings: store.gatewaySettings
   property alias restartRequired: store.restartRequired
 
-  readonly property var currentRoute: VoiceTurns.lastRoute(store.turns)
   readonly property bool slashOpen: viewMode === "chat" && !!slashState.active
   readonly property string voiceErrorText: {
     if (!host) return ""
@@ -60,7 +59,8 @@ FloatingWindow {
   readonly property string headerSubtitle: {
     if (host && host.voiceStateName === "circuit_open") return "voice offline"
     if (store.gatewaySettings && store.gatewaySettings.voiceModel) return String(store.gatewaySettings.voiceModel)
-    return currentRoute.route || ""
+    if (store.turns && store.turns.length > 0) return String(store.turns[store.turns.length - 1].route || "")
+    return ""
   }
 
   WindowLayout {
@@ -208,39 +208,52 @@ FloatingWindow {
     focusInputSoon()
   }
 
+  function applyPatch(patch) {
+    for (var key in patch) root[key] = patch[key]
+  }
+
+  function voiceState() {
+    return {
+      sessionId: sessionId,
+      activeEventId: activeVoiceEventId,
+      pending: pendingTurn,
+      pendingText: voicePendingText
+    }
+  }
+
   function consumeVoiceEvent(raw) {
+    var rawStr = typeof raw === "string" ? raw : JSON.stringify(raw || ({}))
     if (!activeSessionInitialized) {
-      deferredVoiceEventText = raw
+      deferredVoiceEventText = rawStr
       return
     }
-    var ev
-    try { ev = typeof raw === "string" ? JSON.parse(raw) : raw } catch { return }
-    if (!ev || typeof ev !== "object") return
-    var dedupKey = [ev.type, ev.id || "", ev.turn_id || "", ev.text || ev.delta || ""].join("|")
-    if (dedupKey === lastVoiceEventKey && ev.type !== "response.delta") return
-    lastVoiceEventKey = dedupKey
-
-    var projected = VoiceTurns.applyVoiceEvent(ev, {
-      sessionId: sessionId,
-      activeRequestId: activeRequestId,
-      activeVoiceEventId: activeVoiceEventId,
-      activeVoiceSessionId: activeVoiceSessionId,
-      voicePendingText: voicePendingText,
-      pendingTurn: pendingTurn,
-      turns: turns,
-      busy: busy,
-    })
-    activeVoiceEventId = projected.activeVoiceEventId
-    activeVoiceSessionId = projected.activeVoiceSessionId
-    voicePendingText = projected.voicePendingText
-    pendingTurn = projected.pendingTurn
-    turns = projected.turns
-    busy = projected.busy
-    if (projected.finished) {
-      activeRequestId = ""
-      streamStatus = "Thinking..."
-      store.refreshHistory()
+    var event = VoiceTurns.parseEvent(rawStr)
+    if (!event) return
+    if (event.status === "transcribed" && event.session_id !== sessionId) {
+      deferredVoiceEventText = rawStr
+      return
     }
+    var key = VoiceTurns.eventKey(event)
+    if (key === lastVoiceEventKey) return
+    lastVoiceEventKey = key
+
+    if (event.status === "completed" || event.status === "failed") {
+      var typedTurn = activeRequestId.length > 0
+      var outcome = VoiceTurns.finish(voiceState(), event, turns, typedTurn)
+      if (!outcome) return
+      applyPatch(outcome.patch)
+      if (outcome.turns) turns = outcome.turns
+      if (outcome.refresh) {
+        lastHistorySignature = ""
+        store.refreshHistory()
+      }
+      return
+    }
+
+    var step = VoiceTurns.advance(voiceState(), event)
+    if (!step) return
+    applyPatch(step.patch)
+    if (step.scroll && visible) convoView.scrollToBottom()
   }
 
   function refreshSlash(text) {
@@ -329,7 +342,7 @@ FloatingWindow {
     streamStatus = "Thinking..."
     pendingTurn = { id: reqId, user: clean, assistant: "", tool_calls: [], route: "", model: "" }
     promptBox.clear()
-    hostCall({ cmd: "send_prompt", id: reqId, session_id: sessionId, prompt: clean }, function(res, err) {
+    hostCall({ cmd: "send_prompt", id: reqId, session_id: sessionId, text: clean }, function(res, err) {
       if (activeRequestId !== reqId) return
       if (err && err.length > 0) {
         busy = false

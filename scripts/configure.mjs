@@ -65,13 +65,12 @@ async function applyBaseConfig(flags = {}) {
 }
 
 const { sub, flags, positionals } = parseCliArgs(process.argv.slice(2))
-const mode = sub || (flags.doctor ? 'doctor' : flags.models ? 'models' : flags.setup ? 'setup' : '')
 
-if (mode === 'doctor') {
+if (sub === 'doctor') {
   await runDoctor({ json: Boolean(flags.json) })
-} else if (mode === 'models') {
+} else if (sub === 'models') {
   await runModels({ action: positionals[0] || 'list', target: positionals[1] || '', json: Boolean(flags.json) })
-} else if (mode === 'setup') {
+} else if (sub === 'setup') {
   await runSetupWizard({ flags })
   await applyBaseConfig(flags)
 } else {

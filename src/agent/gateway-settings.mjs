@@ -8,7 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { qwaudioDir } from '../memory/index.mjs'
-import { buildVoiceModelOptions, normalizePermissionMode, PERMISSION_MODES, PROVIDER_META } from './provider-catalog.mjs'
+import { normalizePermissionMode } from '../tools/index.mjs'
+import { buildVoiceModelOptions, PERMISSION_MODES, PROVIDER_META } from './provider-catalog.mjs'
 
 export const DEFAULT_CATALOGS = Object.freeze({
   defaultProvider: 'google',
@@ -238,35 +239,27 @@ export async function writeIntelligenceSettings({ configPath = defaultConfigPath
     before = ''
   }
 
-  const normalizedChanges = {
-    ...changes,
-    ...(changes.provider === undefined && changes.realtimeProvider !== undefined ? { provider: changes.realtimeProvider } : {}),
-    ...(changes.agent === undefined && changes.agentBackend !== undefined ? { agent: changes.agentBackend } : {}),
-    ...(changes.toolsEnabled === undefined && changes.desktopToolsEnabled !== undefined ? { toolsEnabled: changes.desktopToolsEnabled } : {}),
-    ...(changes.voiceHud === undefined && changes.voiceHudEnabled !== undefined ? { voiceHud: changes.voiceHudEnabled } : {}),
-  }
-
   const agentIds = new Set([...catalogs.agents.map(a => a.id), NO_AGENT])
   const providerIds = new Set(catalogs.providers.map(p => p.id))
   const prev = describeIntelligence(before, catalogs, ollamaModels)
 
-  let nextProvider = normalizedChanges.provider
-  if (normalizedChanges.geminiLive !== undefined && nextProvider === undefined) {
-    nextProvider = normalizedChanges.geminiLive ? 'google' : 'speech-to-speech'
+  let nextProvider = changes.provider
+  if (changes.geminiLive !== undefined && nextProvider === undefined) {
+    nextProvider = changes.geminiLive ? 'google' : 'speech-to-speech'
   }
   if (nextProvider !== undefined) {
     nextProvider = canonicalProvider(catalogs, validateSafeEnvValue(nextProvider, 'provider'))
     if (!providerIds.has(nextProvider)) throw new Error(`unknown voice provider: ${JSON.stringify(nextProvider)}`)
   }
 
-  if (normalizedChanges.agent !== undefined) {
-    const cleanAgent = validateSafeEnvValue(normalizedChanges.agent, 'agent').toLowerCase()
-    if (!agentIds.has(cleanAgent)) throw new Error(`unknown agent: ${JSON.stringify(normalizedChanges.agent)}`)
+  if (changes.agent !== undefined) {
+    const cleanAgent = validateSafeEnvValue(changes.agent, 'agent').toLowerCase()
+    if (!agentIds.has(cleanAgent)) throw new Error(`unknown agent: ${JSON.stringify(changes.agent)}`)
   }
 
   let after = before
-  if (normalizedChanges.agent !== undefined) {
-    after = setKey(after, SETTING_KEYS.agent, validateSafeEnvValue(normalizedChanges.agent, 'agent').toLowerCase())
+  if (changes.agent !== undefined) {
+    after = setKey(after, SETTING_KEYS.agent, validateSafeEnvValue(changes.agent, 'agent').toLowerCase())
   }
 
   const activeProvider = nextProvider ?? prev.provider
@@ -282,13 +275,13 @@ export async function writeIntelligenceSettings({ configPath = defaultConfigPath
     }
   }
 
-  if (normalizedChanges.apiKey !== undefined) {
-    const keyVal = validateSafeEnvValue(normalizedChanges.apiKey, 'apiKey')
+  if (changes.apiKey !== undefined) {
+    const keyVal = validateSafeEnvValue(changes.apiKey, 'apiKey')
     after = keyVal ? setKey(after, SETTING_KEYS.realtimeKey, keyVal) : deleteKey(after, SETTING_KEYS.realtimeKey)
   }
 
-  if (normalizedChanges.voiceModel !== undefined) {
-    const model = validateSafeEnvValue(normalizedChanges.voiceModel, 'voiceModel')
+  if (changes.voiceModel !== undefined) {
+    const model = validateSafeEnvValue(changes.voiceModel, 'voiceModel')
     if (activeProvider === 'speech-to-speech') {
       after = model ? setKey(after, SETTING_KEYS.s2sModel, model) : deleteKey(after, SETTING_KEYS.s2sModel)
       after = deleteKey(after, SETTING_KEYS.realtimeModel)
@@ -297,39 +290,39 @@ export async function writeIntelligenceSettings({ configPath = defaultConfigPath
     }
   }
 
-  if (normalizedChanges.s2sUrl !== undefined) {
-    const url = validateSafeEnvValue(normalizedChanges.s2sUrl, 's2sUrl')
+  if (changes.s2sUrl !== undefined) {
+    const url = validateSafeEnvValue(changes.s2sUrl, 's2sUrl')
     after = url ? setKey(after, SETTING_KEYS.s2sUrl, url) : deleteKey(after, SETTING_KEYS.s2sUrl)
   }
 
-  if (normalizedChanges.backendModel !== undefined) {
-    const bModel = validateSafeEnvValue(normalizedChanges.backendModel, 'backendModel')
+  if (changes.backendModel !== undefined) {
+    const bModel = validateSafeEnvValue(changes.backendModel, 'backendModel')
     after = bModel ? setKey(after, SETTING_KEYS.backendModel, bModel) : deleteKey(after, SETTING_KEYS.backendModel)
   }
 
-  if (normalizedChanges.toolsEnabled !== undefined || normalizedChanges.tools !== undefined) {
-    if (normalizedChanges.toolsEnabled === false) {
+  if (changes.toolsEnabled !== undefined || changes.tools !== undefined) {
+    if (changes.toolsEnabled === false) {
       after = setKey(after, SETTING_KEYS.tools, 'none')
-    } else if (normalizedChanges.tools !== undefined) {
-      const tVal = validateSafeEnvValue(normalizedChanges.tools, 'tools')
+    } else if (changes.tools !== undefined) {
+      const tVal = validateSafeEnvValue(changes.tools, 'tools')
       after = tVal ? setKey(after, SETTING_KEYS.tools, tVal) : deleteKey(after, SETTING_KEYS.tools)
-    } else if (normalizedChanges.toolsEnabled === true) {
+    } else if (changes.toolsEnabled === true) {
       after = deleteKey(after, SETTING_KEYS.tools)
     }
   }
 
-  if (normalizedChanges.permissionMode !== undefined) {
-    const mode = normalizePermissionMode(validateSafeEnvValue(normalizedChanges.permissionMode, 'permissionMode'))
+  if (changes.permissionMode !== undefined) {
+    const mode = normalizePermissionMode(validateSafeEnvValue(changes.permissionMode, 'permissionMode'))
     after = setKey(after, SETTING_KEYS.permissionMode, mode)
     after = setKey(after, SETTING_KEYS.backendPermissionMode, mode === 'yolo' ? 'full' : 'native')
   }
 
-  if (normalizedChanges.voiceHud !== undefined) {
-    after = setKey(after, SETTING_KEYS.voiceHud, normalizedChanges.voiceHud ? '1' : '0')
+  if (changes.voiceHud !== undefined) {
+    after = setKey(after, SETTING_KEYS.voiceHud, changes.voiceHud ? '1' : '0')
   }
 
-  if (normalizedChanges.duplex !== undefined) {
-    const dVal = validateSafeEnvValue(normalizedChanges.duplex, 'duplex').toLowerCase() === 'half' ? 'half' : 'full'
+  if (changes.duplex !== undefined) {
+    const dVal = validateSafeEnvValue(changes.duplex, 'duplex').toLowerCase() === 'half' ? 'half' : 'full'
     after = setKey(after, SETTING_KEYS.duplex, dVal)
   }
 

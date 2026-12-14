@@ -1,9 +1,11 @@
 import importlib.util
+import os
 from pathlib import Path
 import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 MODULE_PATH = Path(__file__).with_name("pipewire-audio.py")
 SPEC = importlib.util.spec_from_file_location("pipewire_audio", MODULE_PATH)
@@ -95,6 +97,18 @@ class PipeWireAudioTests(unittest.TestCase):
     speech = make_pcm(3000, 512)
     triggers = [speaker.observe(speech, playing=True) for _ in range(pw.SPEAKER_BARGE_IN_FRAMES)]
     self.assertEqual(triggers, [False] * (pw.SPEAKER_BARGE_IN_FRAMES - 1) + [True])
+
+  def test_pipewire_worker_reads_aec_and_duck_env_flags(self) -> None:
+    with mock.patch.dict(os.environ, {"PASSIST_AEC_ENABLE": "0", "PASSIST_DUCK_MEDIA": "false"}):
+      worker = pw.PipeWireWorker(16000, 24000, "full")
+      self.assertFalse(worker.aec.enabled)
+      self.assertFalse(worker.ducker.enabled)
+    with mock.patch.dict(os.environ, {}, clear=False):
+      os.environ.pop("PASSIST_AEC_ENABLE", None)
+      os.environ.pop("PASSIST_DUCK_MEDIA", None)
+      worker = pw.PipeWireWorker(16000, 24000, "full")
+      self.assertTrue(worker.aec.enabled)
+      self.assertTrue(worker.ducker.enabled)
 
 
 if __name__ == "__main__":

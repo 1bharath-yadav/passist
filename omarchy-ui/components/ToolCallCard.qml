@@ -26,6 +26,7 @@ Rectangle {
   readonly property string targetSummary: {
     if (toolArgs.command) return String(toolArgs.command)
     if (toolArgs.path) return String(toolArgs.path)
+    if (toolArgs.task) return String(toolArgs.task)
     if (toolArgs.query) return String(toolArgs.query)
     if (toolArgs.text) return String(toolArgs.text)
     if (toolArgs.pattern) return String(toolArgs.pattern)

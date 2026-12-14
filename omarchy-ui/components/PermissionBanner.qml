@@ -12,7 +12,7 @@ Rectangle {
   readonly property bool highRisk: !!permission && String(permission.risk || "").toLowerCase() === "high"
   readonly property string summaryText: {
     if (!permission) return ""
-    return String(permission.command || permission.path || permission.reason || permission.title || permission.tool || "Allow operation?")
+    return String(permission.summary || permission.command || permission.path || permission.reason || permission.title || permission.tool || "Allow operation?")
   }
 
   visible: !!permission

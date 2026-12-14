@@ -87,13 +87,6 @@ export const PROVIDER_META = Object.freeze({
 
 export const ALWAYS_FULL_PERMISSION_AGENTS = new Set(['pi'])
 
-export function normalizePermissionMode(value) {
-  const clean = String(value || '').trim().toLowerCase()
-  if (clean === 'ask' || clean === 'native') return 'ask'
-  if (clean === 'yolo' || clean === 'full') return 'yolo'
-  return 'ask-higher-risk'
-}
-
 export function buildVoiceModelOptions({ ollamaModels = [], providers = [] } = {}) {
   const seen = new Set()
   const items = []

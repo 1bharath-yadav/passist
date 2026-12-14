@@ -1,25 +1,5 @@
 .pragma library
 
-var LOCAL_MODELS = [
-  { id: "gemma4:e2b", label: "gemma4:e2b", detail: "Fast local S2S multimodal model" },
-  { id: "lfm3-omni:latest", label: "lfm3-omni:latest", detail: "Local omni speech-to-speech model" }
-]
-
-var CLOUD_MODELS = [
-  { id: "gemini-2.5-flash-native-audio-preview-12-2025", label: "gemini-2.5-flash-native-audio", detail: "Gemini Live native audio" },
-  { id: "gemini-2.0-flash-live-001", label: "gemini-2.0-flash-live-001", detail: "Gemini 2.0 Live" }
-]
-
-var AGENTS = [
-  { id: "opencode", label: "opencode", detail: "OpenCode ACP coding agent" },
-  { id: "codex", label: "codex", detail: "Codex ACP agent" },
-  { id: "claude", label: "claude", detail: "Claude Code ACP agent" },
-  { id: "hermes", label: "hermes", detail: "Hermes ACP agent" },
-  { id: "qwen", label: "qwen", detail: "Qwen Code ACP agent" },
-  { id: "llm", label: "llm", detail: "Direct local Ollama LLM backend" },
-  { id: "none", label: "none", detail: "Voice/chat without coding backend" }
-]
-
 function scoreMatch(query, candidate) {
   var q = String(query || "").trim().toLowerCase()
   var c = String(candidate || "").trim().toLowerCase()
@@ -71,12 +51,12 @@ function rankItems(items, query, keyFn) {
 }
 
 function buildCommands(settings, probe) {
-  var curProvider = String((settings && (settings.provider || settings.realtimeProvider)) || "speech-to-speech")
+  var curProvider = String((settings && settings.provider) || "speech-to-speech")
   var curModel = String((settings && settings.voiceModel) || "")
-  var curAgent = String((settings && (settings.agent || settings.agentBackend)) || "opencode")
+  var curAgent = String((settings && settings.agent) || "opencode")
   var curMode = String((settings && settings.permissionMode) || "ask-higher-risk")
-  var curTools = !(settings && (settings.toolsEnabled === false || settings.desktopToolsEnabled === false))
-  var curHud = !!(settings && (settings.voiceHud !== undefined ? settings.voiceHud : settings.voiceHudEnabled))
+  var curTools = !(settings && settings.toolsEnabled === false)
+  var curHud = !!(settings && settings.voiceHud)
 
   var modelMap = Object.create(null)
   var models = []
@@ -92,20 +72,37 @@ function buildCommands(settings, probe) {
     })
   }
 
+  var catalogModels = (settings && Array.isArray(settings.voiceModels)) ? settings.voiceModels : []
+  for (var m = 0; m < catalogModels.length; m++) {
+    var cm = catalogModels[m]
+    addModel(cm.id, cm.label || cm.id, cm.description || "", cm.provider || "speech-to-speech")
+  }
   var installed = (probe && probe.ollama && Array.isArray(probe.ollama.models))
     ? probe.ollama.models
     : ((probe && Array.isArray(probe.ollamaModels)) ? probe.ollamaModels : [])
   for (var i = 0; i < installed.length; i++) addModel(installed[i], installed[i], "Installed Ollama model", "speech-to-speech")
-  for (var j = 0; j < LOCAL_MODELS.length; j++) addModel(LOCAL_MODELS[j].id, LOCAL_MODELS[j].label, LOCAL_MODELS[j].detail, "speech-to-speech")
-  for (var k = 0; k < CLOUD_MODELS.length; k++) addModel(CLOUD_MODELS[k].id, CLOUD_MODELS[k].label, CLOUD_MODELS[k].detail, "google")
 
+  var catalogAgents = (settings && Array.isArray(settings.agents)) ? settings.agents : []
   var agentOptions = []
-  for (var a = 0; a < AGENTS.length; a++) {
+  for (var a = 0; a < catalogAgents.length; a++) {
+    var ag = catalogAgents[a]
     agentOptions.push({
-      id: AGENTS[a].id,
-      label: AGENTS[a].label,
-      detail: AGENTS[a].detail,
-      checked: curAgent === AGENTS[a].id
+      id: ag.id,
+      label: ag.label || ag.id,
+      detail: ag.id === "none" ? "Voice/chat without coding backend" : (ag.label || ag.id),
+      checked: curAgent === ag.id
+    })
+  }
+
+  var catalogModes = (settings && Array.isArray(settings.permissionModes)) ? settings.permissionModes : []
+  var modeOptions = []
+  for (var p = 0; p < catalogModes.length; p++) {
+    var pm = catalogModes[p]
+    modeOptions.push({
+      id: pm.id,
+      label: pm.label || pm.id,
+      detail: pm.description || "",
+      checked: curMode === pm.id
     })
   }
 
@@ -139,11 +136,7 @@ function buildCommands(settings, probe) {
       label: "/mode",
       detail: "Permission gate (" + curMode + ")",
       keywords: "permission mode ask higher risk yolo approval",
-      options: [
-        { id: "ask", label: "Ask", detail: "Confirm every client tool & task permission", checked: curMode === "ask" },
-        { id: "ask-higher-risk", label: "Ask Higher Risk", detail: "Auto-allow read-only tools, confirm writes & shell", checked: curMode === "ask-higher-risk" },
-        { id: "yolo", label: "Yolo", detail: "Auto-allow non-blocked tools", checked: curMode === "yolo" }
-      ]
+      options: modeOptions
     },
     {
       id: "tools",

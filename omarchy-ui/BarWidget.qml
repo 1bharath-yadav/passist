@@ -5,7 +5,8 @@ import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
-import "components"
+import "ui" as PassistUi
+import "ui/components"
 
 // Compact icon-only Omarchy bar widget for Passist.
 // Owns one persistent passist-client.mjs process, IPC commands, and optional corner Voice HUD.
@@ -91,7 +92,6 @@ Ui.BarWidget {
   function syncSettingsSnapshot(settings) {
     if (!settings) return
     if (settings.voiceHud !== undefined) voiceHudEnabled = !!settings.voiceHud
-    else if (settings.voiceHudEnabled !== undefined) voiceHudEnabled = !!settings.voiceHudEnabled
   }
 
   function respondPermission(decision) {
@@ -113,6 +113,10 @@ Ui.BarWidget {
   }
 
   function clientCall(cmd, callback) {
+    if (cmd && cmd.cmd === "cancel") {
+      busy = false
+      speaking = false
+    }
     var payload = Object.assign({}, cmd)
     var id = "c" + (++callSeq)
     payload.id = id
@@ -186,6 +190,10 @@ Ui.BarWidget {
       } else if (st === "offline" || st === "connecting" || st === "connected" || st === "ready") {
         clientState = st
         gatewayConnected = st !== "offline"
+        if (st === "offline") {
+          busy = false
+          speaking = false
+        }
         if (st === "ready") {
           clientCall({ cmd: "get_settings", extended: true }, function(res) {
             if (res) root.syncSettingsSnapshot(res)
@@ -205,9 +213,12 @@ Ui.BarWidget {
         }
       }
     } else if (msg.kind === "voice" && msg.event) {
-      var evType = String(msg.event.type || "")
-      if (evType === "response.started") { busy = true }
-      else if (evType === "response.completed" || evType === "response.failed" || evType === "response.cancelled" || evType === "task.completed" || evType === "task.failed") {
+      var evStatus = String(msg.event.status || "")
+      if (evStatus === "transcribed" || evStatus === "tool_running" || evStatus === "streaming") {
+        busy = true
+      } else if (evStatus === "tool_completed") {
+        busy = false
+      } else if (evStatus === "completed" || evStatus === "failed") {
         busy = false
         speaking = false
       }
@@ -232,7 +243,7 @@ Ui.BarWidget {
 
   Component {
     id: panelComponent
-    AssistantPanel {}
+    PassistUi.AssistantPanel {}
   }
 
   VoiceHud {
@@ -277,6 +288,8 @@ Ui.BarWidget {
     onExited: function() {
       root.gatewayConnected = false
       root.voiceReady = false
+      root.busy = false
+      root.speaking = false
       root.clientState = "offline"
       root.failPendingCalls("Assistant client stopped")
       if (root.panelRef) root.panelRef.clientStatus("offline")
@@ -305,7 +318,7 @@ Ui.BarWidget {
       var clean = String(text || "").trim()
       if (!clean) return "empty"
       var sid = root.panelRef ? root.panelRef.sessionId : ""
-      var payload = { cmd: "send_prompt", id: "ipc-" + Date.now(), prompt: clean }
+      var payload = { cmd: "send_prompt", id: "ipc-" + Date.now(), text: clean }
       if (sid.length > 0) payload.session_id = sid
       root.clientCall(payload)
       return "ok"

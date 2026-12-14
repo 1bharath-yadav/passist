@@ -202,7 +202,7 @@ export function createUiAdapter({
               for (const key of ['agent', 'provider', ...INTELLIGENCE_KEYS]) {
                 if (cmd[key] !== undefined) changes[key] = cmd[key]
               }
-              const result = await writeIntelligenceSettings({ configPath, changes, catalogs, ollamaModels: getOllamaModels() })
+              const result = await writeIntelligenceSettings({ configPath, changes, catalogs, ollamaModels: getOllamaModels(), createIfMissing: true })
               return { ...result, restart_required: result.changed }
             }
             const changes = {}
@@ -218,7 +218,7 @@ export function createUiAdapter({
             const changes = cmd.changes && typeof cmd.changes === 'object' ? cmd.changes : null
             let written = null
             if (changes && Object.keys(changes).length > 0) {
-              written = await writeIntelligenceSettings({ configPath, changes, catalogs, ollamaModels: getOllamaModels() })
+              written = await writeIntelligenceSettings({ configPath, changes, catalogs, ollamaModels: getOllamaModels(), createIfMissing: true })
             }
             const restarted = onRestartGateway ? await onRestartGateway(written) : { restarted: false }
             const updated = await readCurrentSettings({ extended: true })

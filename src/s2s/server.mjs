@@ -29,7 +29,8 @@ export function createS2SServer(options = {}) {
   const authToken = String(options.authToken ?? process.env.SPEECH_TO_SPEECH_AUTH_TOKEN ?? '')
   const ollamaUrl = options.ollamaUrl || process.env.PASSIST_OLLAMA_URL || 'http://127.0.0.1:11434'
   const model = options.model || process.env.PASSIST_S2S_MODEL || 'gemma4:e2b'
-  const stt = options.sttClient || createSttClient({ ...options, ollamaUrl, ollamaModel: options.sttModel || model })
+  const sttModel = options.sttModel || process.env.PASSIST_S2S_STT_MODEL || model
+  const stt = options.sttClient || createSttClient({ ...options, ollamaUrl, ollamaModel: sttModel })
   const tts = options.ttsClient || createTtsClient(options)
   const chatStreamer = options.streamChat || streamOllamaChat
   const log = options.log || (() => {})

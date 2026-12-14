@@ -17,8 +17,8 @@ export {
   buildVoiceModelOptions,
   CLOUD_VOICE_MODELS,
   LOCAL_S2S_MODELS,
-  normalizePermissionMode,
   PERMISSION_MODES,
   PROVIDER_META,
 } from './provider-catalog.mjs'
+export { normalizePermissionMode } from '../tools/index.mjs'
 export { findExecutable, probeEnvironment, probeTcp } from './probe.mjs'

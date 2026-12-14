@@ -52,7 +52,7 @@ export function createBridge({
 
   const scheduleLinger = () => {
     clearLinger()
-    if (!lingerMs || lingerMs <= 0) return
+    if (!lingerMs || lingerMs <= 0 || !GatewayClientEvent.UNMUTE) return
     lingerTimer = setTimeout(() => {
       lingerTimer = null
       if (muted && gatewayConnected && voiceReady) {
@@ -117,8 +117,12 @@ export function createBridge({
       clearLinger()
       discarded.clear()
       if (isVoiceBlocked()) onVoiceRetry?.()
+      if (!voiceReady && gatewayConnected && GatewayClientEvent.UNMUTE) {
+        voiceState = 'connecting'
+        send({ type: GatewayClientEvent.UNMUTE })
+      }
       send({ type: GatewayClientEvent.INPUT_UNMUTE })
-      capture(true)
+      if (voiceReady) capture(true)
       emit({ kind: 'status', state: 'unmuted' })
     }
     emitVoiceStatus()

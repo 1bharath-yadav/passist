@@ -74,9 +74,13 @@ export async function runModels({ action = 'list', target = '', json = false } =
   }
   if (action === 'use') {
     if (!target) throw new Error('Usage: passist-ctl models use <model>')
-    const isCloud = CLOUD_VOICE_MODELS.some(m => m.id === target || m.provider === target)
-    const patch = isCloud
-      ? { provider: 'google', geminiLive: true, voiceModel: target === 'google' ? 'gemini-3.8-live' : target }
+    const cloudMatch = CLOUD_VOICE_MODELS.find(m => m.id === target || m.provider === target)
+    const patch = cloudMatch
+      ? {
+          provider: cloudMatch.provider,
+          geminiLive: cloudMatch.provider === 'google',
+          voiceModel: cloudMatch.provider === target ? cloudMatch.id : target,
+        }
       : { provider: 'speech-to-speech', geminiLive: false, voiceModel: target }
     const saved = await writeIntelligenceSettings({ changes: patch, createIfMissing: true })
     console.log(`Configured voice provider=${saved.provider} model=${saved.voiceModel || target}`)

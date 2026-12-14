@@ -164,3 +164,22 @@ test('voice on resumes the mic and playback', async () => {
   bridge.onEvent({ type: 'audio.delta', audio: 'AAA=', sampleRate: 24000, responseId: 'r3' })
   assert.deepEqual(played.at(-1), ['write', 'AAA=', 24000, 'r3'])
 })
+
+test('unmuting when voice is not ready does not open mic capture before voice.ready', async () => {
+  const sent = []
+  const capture = []
+  const lines = []
+  const bridge = createBridge({
+    send: e => { sent.push(e); return true },
+    request: async () => ({}),
+    emit: l => lines.push(l),
+    playback: { write() {}, done() {}, clear() {} },
+    setCapture: on => capture.push(on),
+    startMuted: true,
+  })
+  bridge.status('ready')
+  await bridge.command({ cmd: 'mute', on: false })
+  assert.deepEqual(capture, [], 'mic stays closed until voice.ready arrives')
+  bridge.onEvent({ type: 'voice.ready' })
+  assert.deepEqual(capture, [true])
+})

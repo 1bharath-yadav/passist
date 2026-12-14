@@ -10,9 +10,9 @@ Ui.OverlayWindow {
 
   required property var hostWidget
 
-  readonly property string voiceState: hostWidget ? String(hostWidget.voiceState || "idle") : "idle"
+  readonly property string voiceState: hostWidget ? String(hostWidget.voiceStateName || "idle") : "idle"
   readonly property bool speaking: hostWidget ? !!hostWidget.speaking : false
-  readonly property bool muted: hostWidget ? !!hostWidget.muted : true
+  readonly property bool muted: hostWidget ? !!hostWidget.voiceMuted : true
   readonly property bool busy: hostWidget ? !!hostWidget.busy : false
   readonly property bool activeAudio: speaking || !muted || (hostWidget && !!hostWidget.pttActive)
   readonly property bool shouldShow: !!hostWidget

@@ -24,6 +24,19 @@ test('SlashModel ranks prefix/word/fuzzy matches and drills into two-stage dynam
     permissionMode: 'ask-higher-risk',
     toolsEnabled: true,
     voiceHud: false,
+    voiceModels: [
+      { id: 'gemini-3.8-live', label: 'Gemini 3.8 Live (Cloud)', provider: 'google', description: 'Google Gemini Live' },
+      { id: 'gemma4:e2b', label: 'Gemma 4 E2B (Local)', provider: 'speech-to-speech', description: 'Local S2S' },
+    ],
+    agents: [
+      { id: 'opencode', label: 'OpenCode' },
+      { id: 'none', label: 'Voice only' },
+    ],
+    permissionModes: [
+      { id: 'ask', label: 'Ask', description: 'Confirm every tool' },
+      { id: 'ask-higher-risk', label: 'Ask Higher Risk', description: 'Confirm writes & shell' },
+      { id: 'yolo', label: 'Yolo', description: 'Auto-allow enabled tools' },
+    ],
   }
   const probe = {
     gateway: { reachable: true },

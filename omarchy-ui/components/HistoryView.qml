@@ -117,7 +117,7 @@ Item {
 
             Text {
               width: parent.width
-              text: String(modelData.turn_count || 0) + " turns"
+              text: String(modelData.message_count || 0) + " turns"
               color: Util.alpha(root.foreground, 0.56)
               font.family: Style.font.family
               font.pixelSize: 10

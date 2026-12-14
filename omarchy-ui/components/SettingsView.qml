@@ -30,34 +30,32 @@ Item {
       seen[val] = true
       list.push({ value: val, label: lbl || val })
     }
-    if (draftGeminiLive) {
-      pushOpt("gemini-3.8-live", "Gemini 3.8 Live")
-      pushOpt("gemini-2.5-flash-native-audio-preview-12-2025", "Gemini 2.5 Flash Live")
-      pushOpt("gemini-2.0-flash-live-001", "Gemini 2.0 Flash Live")
-    } else {
+    var targetProvider = draftGeminiLive ? "google" : "speech-to-speech"
+    var catalog = settings && Array.isArray(settings.voiceModels) ? settings.voiceModels : []
+    for (var i = 0; i < catalog.length; i++) {
+      var item = catalog[i]
+      if (item && String(item.provider || "") === targetProvider) {
+        pushOpt(String(item.id || ""), String(item.label || item.id || ""))
+      }
+    }
+    if (!draftGeminiLive) {
       var installed = envProbe && envProbe.ollama && Array.isArray(envProbe.ollama.models) ? envProbe.ollama.models : []
-      for (var i = 0; i < installed.length; i++) pushOpt(installed[i], installed[i] + " (local)")
-      pushOpt("gemma4:e2b", "gemma4:e2b (default S2S)")
-      pushOpt("lfm3-omni:latest", "lfm3-omni:latest (omni S2S)")
+      for (var j = 0; j < installed.length; j++) pushOpt(installed[j], installed[j] + " (local)")
     }
     return list
   }
 
-  readonly property var agentOptions: [
-    { value: "opencode", label: "OpenCode" },
-    { value: "codex", label: "Codex" },
-    { value: "claude", label: "Claude Code" },
-    { value: "hermes", label: "Hermes" },
-    { value: "qwen", label: "Qwen Code" },
-    { value: "llm", label: "Ollama LLM (direct)" },
-    { value: "none", label: "None (voice only)" }
-  ]
+  readonly property var agentOptions: {
+    var list = settings && Array.isArray(settings.agents) ? settings.agents : []
+    return list.map(function(a) { return { value: String(a.id || ""), label: String(a.label || a.id || "") } })
+  }
 
-  readonly property var permissionOptions: [
-    { value: "ask", label: "Ask", tooltip: "Ask before every tool execution" },
-    { value: "ask-higher-risk", label: "Higher Risk", tooltip: "Auto-allow read-only tools; confirm writes & shell" },
-    { value: "yolo", label: "Yolo", tooltip: "Auto-approve non-blocked actions" }
-  ]
+  readonly property var permissionOptions: {
+    var list = settings && Array.isArray(settings.permissionModes) ? settings.permissionModes : []
+    return list.map(function(p) {
+      return { value: String(p.id || ""), label: String(p.label || p.id || ""), tooltip: String(p.description || "") }
+    })
+  }
 
   onSettingsChanged: syncDraft()
   Component.onCompleted: syncDraft()
@@ -66,17 +64,15 @@ Item {
     if (!settings) return
     draftGeminiLive = settings.geminiLive !== undefined
       ? !!settings.geminiLive
-      : (String(settings.provider || settings.realtimeProvider || "") === "google")
+      : (String(settings.provider || "") === "google")
     var savedModel = String(settings.voiceModel || "")
     draftVoiceModel = savedModel.length > 0
       ? savedModel
-      : (draftGeminiLive ? "gemini-3.8-live" : "gemma4:e2b")
-    draftDesktopTools = settings.toolsEnabled !== undefined
-      ? !!settings.toolsEnabled
-      : (settings.desktopToolsEnabled !== undefined ? !!settings.desktopToolsEnabled : true)
-    draftAgent = String(settings.agent || settings.agentBackend || "opencode")
+      : (voiceModelOptions.length > 0 ? voiceModelOptions[0].value : "")
+    draftDesktopTools = settings.toolsEnabled !== undefined ? !!settings.toolsEnabled : true
+    draftAgent = String(settings.agent || "opencode")
     draftPermissionMode = String(settings.permissionMode || "ask-higher-risk")
-    draftVoiceHud = settings.voiceHud !== undefined ? !!settings.voiceHud : !!settings.voiceHudEnabled
+    draftVoiceHud = !!settings.voiceHud
     dirty = false
   }
 
@@ -128,7 +124,7 @@ Item {
           accent: Commons.Color.accent
           onToggled: {
             root.draftGeminiLive = !root.draftGeminiLive
-            root.draftVoiceModel = root.draftGeminiLive ? "gemini-3.8-live" : "gemma4:e2b"
+            root.draftVoiceModel = root.voiceModelOptions.length > 0 ? root.voiceModelOptions[0].value : ""
             root.dirty = true
           }
         }

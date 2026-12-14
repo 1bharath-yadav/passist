@@ -160,7 +160,7 @@ const adapter = createUiAdapter({
   sendText: async text => {
     if (!bridge.isGatewayConnected()) return false
     if (!bridge.isVoiceBlocked()) return bridge.command({ cmd: 'text', text })
-    // Voice WS is offline/circuit-open: route to active backend task or local Ollama directly.
+    if (!healthSnapshot) await fetchHealth()
     if (healthSnapshot?.backend?.enabled !== false && healthSnapshot?.backend?.kind) {
       const res = await client.request('task.create', { message: { parts: [{ type: 'text', text }] } })
       return { ok: true, taskId: res?.task?.id }
@@ -188,52 +188,60 @@ const adapter = createUiAdapter({
       pendingPermissions.delete(id)
       entry.resolve(decision)
       emit({ kind: 'permission', action: 'resolved', id, decision })
-      if (entry.permission?.source === 'client_tool') return { ok: true, id, decision }
+      return { ok: true, id, decision }
     }
-    if (source === 'backend' || !entry) {
+    if (source === 'backend') {
       const qaaDecision = decision === 'always' ? 'always' : (decision === 'once' || decision === 'task' ? 'task' : 'reject')
       if (qaaDecision === 'always') sessionBackendAllowed = true
-      await client.request(GatewayClientProtocolEvent.PERMISSION_RESPOND, { permission_id: id, decision: qaaDecision })
+      await client?.request(GatewayClientProtocolEvent.PERMISSION_RESPOND, { permission_id: id, decision: qaaDecision })
       emit({ kind: 'permission', action: 'resolved', id, decision })
     }
     return { ok: true, id, decision }
   },
 })
 
-if (!noAudio) {
+const audioBackend = String(process.env.PASSIST_AUDIO_BACKEND || 'auto').trim().toLowerCase()
+if (!noAudio && audioBackend !== 'none' && audioBackend !== 'off' && audioBackend !== 'disabled') {
+  const startPipeWire = () => createSupervisedAudio({
+    startWorker: startPipeWireVoiceIO,
+    captureSampleRate: inputSampleRate(),
+    duplexMode: duplex,
+    python: resolveAudioPython() || 'python3',
+    onAudio: chunk => bridge.onMicAudio(chunk),
+    onPlaybackStarted: id => playback.started(id),
+    onPlaybackEnded: id => playback.ended(id),
+    onBargeIn: () => {
+      playback.clear('user_interruption')
+      send({ type: GatewayClientEvent.INTERRUPT })
+    },
+    onError: fail,
+    onStatus: s => emit({ kind: 'status', state: 'audio_status', ...s }),
+  })
+  const startPortAudio = () => startPortAudioVoiceIO({
+    captureSampleRate: inputSampleRate(),
+    duplexMode: duplex,
+    python: resolveAudioPython(),
+    onAudio: chunk => bridge.onMicAudio(chunk),
+    onPlaybackStarted: id => playback.started(id),
+    onPlaybackEnded: id => playback.ended(id),
+    onError: fail,
+    onExit: ({ code, signal }) => { audio = null; fail(`audio helper exited: ${code ?? signal}`) },
+  })
   try {
-    audio = await createSupervisedAudio({
-      startWorker: startPipeWireVoiceIO,
-      captureSampleRate: inputSampleRate(),
-      duplexMode: duplex,
-      python: resolveAudioPython() || 'python3',
-      onAudio: chunk => bridge.onMicAudio(chunk),
-      onPlaybackStarted: id => playback.started(id),
-      onPlaybackEnded: id => playback.ended(id),
-      onBargeIn: () => {
-        playback.clear('user_interruption')
-        send({ type: GatewayClientEvent.INTERRUPT })
-      },
-      onError: fail,
-      onStatus: s => emit({ kind: 'status', state: 'audio_status', ...s }),
-    })
-    audio.setCaptureEnabled(false)
-  } catch (pwError) {
-    try {
-      audio = await startPortAudioVoiceIO({
-        captureSampleRate: inputSampleRate(),
-        duplexMode: duplex,
-        python: resolveAudioPython(),
-        onAudio: chunk => bridge.onMicAudio(chunk),
-        onPlaybackStarted: id => playback.started(id),
-        onPlaybackEnded: id => playback.ended(id),
-        onError: fail,
-        onExit: ({ code, signal }) => { audio = null; fail(`audio helper exited: ${code ?? signal}`) },
-      })
-      audio.setCaptureEnabled(false)
-    } catch (paError) {
-      fail(`audio unavailable (${pwError.message || paError.message}); continuing without mic/speaker`)
+    if (audioBackend === 'portaudio') {
+      audio = await startPortAudio()
+    } else if (audioBackend === 'pipewire') {
+      audio = await startPipeWire()
+    } else {
+      try {
+        audio = await startPipeWire()
+      } catch {
+        audio = await startPortAudio()
+      }
     }
+    audio.setCaptureEnabled(false)
+  } catch (audioError) {
+    fail(`audio unavailable (${audioError.message}); continuing without mic/speaker`)
   }
 }
 
@@ -296,6 +304,11 @@ function connect(sessionId) {
     },
     onStatus: status => {
       if (client !== instance) return
+      if (status.state === 'ready') {
+        fetchHealth().then(h => {
+          if (h && client === instance) audio?.configure?.({ captureRate: inputSampleRate() })
+        }).catch(() => {})
+      }
       const errMsg = status.error ? normalizeErrorMessage(status.error.message || status.error.type || status.error) : ''
       bridge.status(status.state, errMsg ? { error: errMsg } : {})
     },

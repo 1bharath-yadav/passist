@@ -131,3 +131,54 @@ test('S2S loopback server speaks GA /v1/realtime protocol, echoes metadata, enfo
     await server.stop()
   }
 })
+
+test('createS2SServer preserves PASSIST_S2S_STT_MODEL over PASSIST_S2S_MODEL', async () => {
+  const prevModel = process.env.PASSIST_S2S_MODEL
+  const prevSttModel = process.env.PASSIST_S2S_STT_MODEL
+  process.env.PASSIST_S2S_MODEL = 'qwen3:8b'
+  process.env.PASSIST_S2S_STT_MODEL = 'gemma4:e2b'
+  const sttRequests = []
+  const server = createS2SServer({
+    host: '127.0.0.1',
+    port: 0,
+    whisperUrl: '',
+    whisperModel: '',
+    fetchImpl: async (url, init) => {
+      if (String(url).endsWith('/api/chat')) {
+        sttRequests.push(JSON.parse(init.body))
+        return new Response(JSON.stringify({ message: { content: 'transcribed text' } }), { status: 200 })
+      }
+      return new Response('unexpected', { status: 500 })
+    },
+    ttsClient: { async synthesize() { return Buffer.alloc(0) } },
+    async *streamChat() {
+      yield { type: 'text', delta: 'ok' }
+    },
+  })
+  const addr = await server.start()
+  try {
+    const ws = new WebSocket(`ws://${addr.host}:${addr.port}${addr.path}`)
+    await new Promise((resolve, reject) => {
+      ws.once('error', reject)
+      ws.on('message', raw => {
+        const ev = JSON.parse(String(raw))
+        if (ev.type === 'session.created') {
+          ws.send(JSON.stringify({ type: 'session.update', session: { turn_detection: null } }))
+          ws.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: makeSinePcm16(300, 16000, 100, 0.3).toString('base64') }))
+          ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }))
+        } else if (ev.type === 'conversation.item.input_audio_transcription.completed') {
+          resolve()
+        }
+      })
+    })
+    ws.close()
+    assert.equal(sttRequests.length, 1)
+    assert.equal(sttRequests[0].model, 'gemma4:e2b')
+  } finally {
+    await server.stop()
+    if (prevModel === undefined) delete process.env.PASSIST_S2S_MODEL
+    else process.env.PASSIST_S2S_MODEL = prevModel
+    if (prevSttModel === undefined) delete process.env.PASSIST_S2S_STT_MODEL
+    else process.env.PASSIST_S2S_STT_MODEL = prevSttModel
+  }
+})
