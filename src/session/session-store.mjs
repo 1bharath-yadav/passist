@@ -65,9 +65,16 @@ function summarize(turns) {
 }
 
 /** @returns {Promise<{items: object[]}>} sessions newest-first, for the sidebar list. */
-export async function listSessions({ limit = 40, stateDir = DEFAULT_STATE_DIR } = {}) {
+export async function listSessions({ limit = 40, query = '', stateDir = DEFAULT_STATE_DIR } = {}) {
   const index = await readJson(indexFile(stateDir), [])
-  const items = index
+  const needle = String(query || '').trim().toLowerCase()
+  const filtered = needle
+    ? index.filter(item =>
+        String(item.title || '').toLowerCase().includes(needle)
+        || String(item.preview || '').toLowerCase().includes(needle)
+        || String(item.session_id || '').toLowerCase().includes(needle))
+    : index
+  const items = filtered
     .slice()
     .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
     .slice(0, Math.max(0, limit))

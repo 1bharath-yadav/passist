@@ -27,8 +27,9 @@ const DENIED_COMMANDS = [
   [/:\(\)\s*\{/, 'a fork bomb'],
   [/\bchmod\s+-R\s+0?777\s+\//, 'opening permissions on the root'],
   [/\b(curl|wget)\b[^\n|;]*\|\s*(sudo\s+)?(ba|z)?sh\b/, 'piping a download into a shell'],
+  [/\bbase64\b[^\n|;]*\|\s*(sudo\s+)?(ba|z)?sh\b/, 'executing decoded shell payloads'],
   [/\bsudo\b/, 'using sudo'],
-  [/qwaudio[^\n]*config\.env|\.ssh\/id_|\.git-credentials|\.netrc\b|\.config\/gh\/hosts|\.local\/share\/keyrings/, 'reading credential files'],
+  [/qwaudio[^\n]*config\.env|\.ssh\/id_|\.git-credentials|\.netrc\b|\.config\/gh\/hosts|\.local\/share\/keyrings|\.aws\/credentials|\.gnupg\/|\.password-store\b/, 'reading credential files'],
 ]
 
 export function expandPath(input, home) {

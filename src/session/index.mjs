@@ -3,4 +3,4 @@
 export { appendTurn, DEFAULT_STATE_DIR, getHistory, isValidSessionId, listSessions, newSessionId } from './session-store.mjs'
 export { createTurnAggregator } from './turn-aggregator.mjs'
 export { importLegacyHistory } from './legacy-import.mjs'
-export { DEFAULT_SESSION_ID, readActiveSession } from './active-session.mjs'
+export { DEFAULT_SESSION_ID, readActiveSession, writeActiveSession } from './active-session.mjs'
