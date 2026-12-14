@@ -180,7 +180,10 @@ Ui.BarWidget {
       else if (voiceReady || voiceStateName === "circuit_open" || voiceStateName === "unavailable") clientState = "ready"
     } else if (msg.kind === "status") {
       var st = String(msg.state || "")
-      if (st === "muted") { voiceMuted = true; speaking = false }
+      if (st === "muted") {
+        voiceMuted = true
+        if (msg.silenceOutput !== false) speaking = false
+      }
       else if (st === "unmuted") voiceMuted = false
       else if (st === "ptt") pttActive = !!msg.active
       else if (st === "audio_status") {

@@ -183,3 +183,46 @@ test('unmuting when voice is not ready does not open mic capture before voice.re
   bridge.onEvent({ type: 'voice.ready' })
   assert.deepEqual(capture, [true])
 })
+
+test('ptt release stops mic capture without dropping incoming reply audio', async () => {
+  const sent = []
+  const capture = []
+  const played = []
+  const lines = []
+  const bridge = createBridge({
+    send: e => { sent.push(e); return true },
+    request: async () => ({}),
+    emit: l => lines.push(l),
+    playback: {
+      write: (...a) => { played.push(['write', ...a]); return true },
+      done: id => played.push(['done', id]),
+      clear: reason => played.push(['clear', reason]),
+    },
+    setCapture: on => capture.push(on),
+    duplex: 'half',
+    startMuted: true,
+  })
+
+  bridge.status('ready')
+  bridge.onEvent({ type: 'voice.ready' })
+  await bridge.command({ cmd: 'ptt', active: true })
+  assert.equal(capture.at(-1), true)
+
+  await bridge.command({ cmd: 'ptt', active: false })
+  assert.equal(capture.at(-1), false)
+  assert.equal(sent.at(-1).type, 'input.mute')
+  assert.equal(played.length, 0, 'ptt release does not clear playback')
+
+  bridge.onEvent({ type: 'audio.delta', audio: 'AAA=', sampleRate: 24000, responseId: 'r-ptt' })
+  bridge.onEvent({ type: 'audio.done', responseId: 'r-ptt' })
+  bridge.onPlaybackIdle()
+  assert.deepEqual(played, [
+    ['write', 'AAA=', 24000, 'r-ptt'],
+    ['done', 'r-ptt'],
+  ])
+  assert.equal(capture.at(-1), false, 'mic stays closed after reply finishes')
+
+  await bridge.command({ cmd: 'mute', on: true })
+  bridge.onEvent({ type: 'audio.delta', audio: 'BBB=', sampleRate: 24000, responseId: 'r-muted' })
+  assert.equal(played.filter(p => p[0] === 'write').length, 1, 'explicit mute still drops reply audio')
+})

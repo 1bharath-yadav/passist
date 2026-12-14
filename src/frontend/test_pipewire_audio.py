@@ -146,6 +146,22 @@ class PipeWireAudioTests(unittest.TestCase):
     self.assertTrue(killed.is_set())
     self.assertIsNone(worker._draining_proc)
 
+  def test_ducker_sync_locked_keeps_media_ducked_while_playing(self) -> None:
+    worker = pw.PipeWireWorker(16000, 24000, "full")
+    worker.ducker = mock.Mock()
+    worker.capture_enabled = True
+    worker.playing = True
+    with worker._ducker_lock:
+      worker.capture_enabled = False
+      worker._sync_ducker_locked()
+    worker.ducker.start.assert_called_once()
+    worker.ducker.stop.assert_not_called()
+
+    with worker._ducker_lock:
+      worker.playing = False
+      worker._sync_ducker_locked()
+    worker.ducker.stop.assert_called_once()
+
 
 if __name__ == "__main__":
   unittest.main()

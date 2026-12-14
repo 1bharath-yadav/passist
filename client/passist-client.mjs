@@ -55,6 +55,7 @@ let healthSnapshot = null
 let client = null
 let audio = null
 let bridge = null
+let fallbackAbort = null
 
 const publishActiveSession = sessionId => client?.request(GatewayClientProtocolEvent.CLIENT_EVENT_PUBLISH, {
   name: 'passist.session.set',
@@ -88,7 +89,9 @@ function requestApproval(permission) {
   })
 }
 
-const resolvedEnabledTools = () => (currentSettings?.tools ? currentSettings.tools : process.env.PASSIST_TOOLS)
+const resolvedEnabledTools = () => (currentSettings
+  ? (currentSettings.toolsEnabled === false ? 'none' : currentSettings.tools)
+  : process.env.PASSIST_TOOLS)
 
 const toolbox = createToolbox({
   permissionMode,
@@ -187,7 +190,11 @@ const adapter = createUiAdapter({
     publishActiveSession(sessionId)
   },
   getOllamaModels: () => lastProbe?.ollama?.models || [],
-  interrupt: () => bridge.command({ cmd: 'interrupt' }),
+  interrupt: () => {
+    fallbackAbort?.abort()
+    fallbackAbort = null
+    return bridge.command({ cmd: 'interrupt' })
+  },
   cancelTask: taskId => client?.request('task.cancel', { task_id: taskId }),
   sendText: async text => {
     if (!bridge.isGatewayConnected()) return false
@@ -206,10 +213,19 @@ const adapter = createUiAdapter({
       const targetModel = (configured && (installed.includes(configured) || (!installed.length && currentSettings?.provider === 'speech-to-speech')))
         ? configured
         : (installed[0] || 'gemma4:e2b')
+      fallbackAbort?.abort()
+      const ac = new AbortController()
+      fallbackAbort = ac
       void runDirectOllamaTurn({
-        text, model: targetModel, baseUrl: lastProbe.ollama.url,
-        onEvent: event => adapter.onGatewayEvent(event),
-      }).catch(err => adapter.onGatewayEvent({ type: 'error', message: err.message }))
+        text, model: targetModel, baseUrl: lastProbe.ollama.url, signal: ac.signal,
+        onEvent: event => {
+          if (!ac.signal.aborted) adapter.onGatewayEvent(event)
+        },
+      }).catch(err => {
+        if (!ac.signal.aborted) adapter.onGatewayEvent({ type: 'error', message: err.message })
+      }).finally(() => {
+        if (fallbackAbort === ac) fallbackAbort = null
+      })
       return { ok: true }
     }
     throw new Error(bridge.state().voiceError || 'Voice service is offline and no backend agent is configured.')
@@ -391,6 +407,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
 })
 
 function shutdown() {
+  fallbackAbort?.abort()
+  fallbackAbort = null
   for (const [, entry] of pendingPermissions) {
     clearTimeout(entry.timer)
     entry.resolve('reject')

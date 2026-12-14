@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createUiAdapter } from '../ui-adapter.mjs'
+import { runDirectOllamaTurn } from '../ollama-fallback.mjs'
 import { appendTurn, isValidSessionId } from '../../session/index.mjs'
 
 const catalogs = {
@@ -285,4 +286,25 @@ test('setModel updates model attribution on subsequent turns', async () => {
     await t.call({ cmd: 'send_prompt', id: 'm1', text: 'hi', session_id: 's1' })
     assert.equal(t.voice().at(-1).model, 'lfm3-omni:latest')
   } finally { await t.cleanup() }
+})
+
+test('runDirectOllamaTurn aborts on signal and emits no stale events', async () => {
+  const ac = new AbortController()
+  const events = []
+  let abortedDuringFetch = false
+  const pending = runDirectOllamaTurn({
+    text: 'old prompt',
+    signal: ac.signal,
+    onEvent: ev => events.push(ev),
+    fetchImpl: async (_url, init) => new Promise((resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        abortedDuringFetch = true
+        reject(new DOMException('Aborted', 'AbortError'))
+      }, { once: true })
+    }),
+  })
+  ac.abort()
+  await assert.rejects(pending, /Aborted/)
+  assert.equal(abortedDuringFetch, true)
+  assert.deepEqual(events, [])
 })

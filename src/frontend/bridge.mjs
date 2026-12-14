@@ -31,6 +31,7 @@ export function createBridge({
   lingerMs = DEFAULT_LINGER_MS,
 }) {
   let muted = startMuted
+  let outputMuted = startMuted
   let captureEnabled = false
   let voiceReady = false
   let gatewayConnected = false
@@ -57,6 +58,7 @@ export function createBridge({
       lingerTimer = null
       if (muted && gatewayConnected && voiceReady) {
         send({ type: GatewayClientEvent.MUTE })
+        outputMuted = true
         voiceReady = false
         voiceState = 'idle'
         emitVoiceStatus()
@@ -100,21 +102,23 @@ export function createBridge({
     send({ type: GatewayClientEvent.PLAYBACK_STARTED, responseId })
   }
 
-  const setVoice = (off, { interrupt = true } = {}) => {
+  const setVoice = (off, { interrupt = true, silenceOutput = true } = {}) => {
     muted = off
     if (off) {
       clearLinger()
       captureEnabled = false
       setCapture(false)
+      if (silenceOutput) outputMuted = true
       if (interrupt) {
         playback.clear('voice_off')
         send({ type: GatewayClientEvent.INTERRUPT })
       }
       send({ type: GatewayClientEvent.INPUT_MUTE })
-      emit({ kind: 'status', state: 'muted' })
+      emit({ kind: 'status', state: 'muted', silenceOutput })
       scheduleLinger()
     } else {
       clearLinger()
+      outputMuted = false
       discarded.clear()
       if (isVoiceBlocked()) onVoiceRetry?.()
       if (!voiceReady && gatewayConnected && GatewayClientEvent.UNMUTE) {
@@ -153,8 +157,9 @@ export function createBridge({
             voiceError = msg
             voiceState = /circuit open|api key|update your credentials/i.test(msg) ? 'circuit_open' : 'unavailable'
             capture(false)
-            if (!muted) {
+            if (!muted || !outputMuted) {
               muted = true
+              outputMuted = true
               emit({ kind: 'status', state: 'muted', reason: msg || 'Voice unavailable' })
             }
           } else if (rawState === 'connecting' || rawState === 'connected') {
@@ -173,7 +178,7 @@ export function createBridge({
           if (half) capture(true)
           break
         case GatewayServerEvent.AUDIO_DELTA:
-          if (muted) { discard(event.responseId); return }
+          if (outputMuted) { discard(event.responseId); return }
           if (half) capture(false)
           playback.write(event.audio, Number(event.sampleRate) || OUTPUT_RATE, event.responseId)
           return
@@ -240,8 +245,7 @@ export function createBridge({
             else emitVoiceStatus()
           } else {
             pttActive = false
-            // On PTT key release, keep processing the utterance without cancelling playback.
-            setVoice(true, { interrupt: false })
+            setVoice(true, { interrupt: false, silenceOutput: false })
           }
           emit({ kind: 'status', state: 'ptt', active: pttActive })
           return true

@@ -30,8 +30,17 @@ Item {
       seen[val] = true
       list.push({ value: val, label: lbl || val })
     }
-    var targetProvider = draftGeminiLive ? "google" : "speech-to-speech"
     var catalog = settings && Array.isArray(settings.voiceModels) ? settings.voiceModels : []
+    var curProvider = settings && settings.provider ? String(settings.provider) : ""
+    if (!draftGeminiLive && curProvider && curProvider !== "google" && curProvider !== "speech-to-speech") {
+      for (var c = 0; c < catalog.length; c++) {
+        var curItem = catalog[c]
+        if (curItem && String(curItem.provider || "") === curProvider) {
+          pushOpt(String(curItem.id || ""), String(curItem.label || curItem.id || ""))
+        }
+      }
+    }
+    var targetProvider = draftGeminiLive ? "google" : "speech-to-speech"
     for (var i = 0; i < catalog.length; i++) {
       var item = catalog[i]
       if (item && String(item.provider || "") === targetProvider) {
@@ -43,6 +52,19 @@ Item {
       for (var j = 0; j < installed.length; j++) pushOpt(installed[j], installed[j] + " (local)")
     }
     return list
+  }
+
+  function resolveSubmitProvider() {
+    if (draftGeminiLive) return "google"
+    var catalog = settings && Array.isArray(settings.voiceModels) ? settings.voiceModels : []
+    for (var i = 0; i < catalog.length; i++) {
+      if (catalog[i] && String(catalog[i].id || "") === draftVoiceModel && catalog[i].provider) {
+        return String(catalog[i].provider)
+      }
+    }
+    var curProvider = settings && settings.provider ? String(settings.provider) : ""
+    if (curProvider && curProvider !== "google") return curProvider
+    return "speech-to-speech"
   }
 
   readonly property var agentOptions: {
@@ -293,9 +315,10 @@ Item {
       background: Commons.Color.popups.background
       accent: Commons.Color.accent
       onClicked: {
+        var nextProvider = root.resolveSubmitProvider()
         root.applyRequested({
-          geminiLive: root.draftGeminiLive,
-          provider: root.draftGeminiLive ? "google" : "speech-to-speech",
+          geminiLive: nextProvider === "google",
+          provider: nextProvider,
           voiceModel: root.draftVoiceModel,
           toolsEnabled: root.draftDesktopTools,
           agent: root.draftAgent,

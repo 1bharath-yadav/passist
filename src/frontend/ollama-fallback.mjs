@@ -9,10 +9,14 @@ export async function runDirectOllamaTurn({
   onEvent,
   fetchImpl = fetch,
   timeoutMs = 60_000,
+  signal = null,
 } = {}) {
   const turnId = `local_${randomUUID().slice(0, 12)}`
+  if (signal?.aborted) return { ok: false, cancelled: true, turnId, model }
   const endpoint = `${baseUrl.replace(/\/+$/, '')}/v1/chat/completions`
   const controller = new AbortController()
+  const onAbort = () => controller.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   timer.unref?.()
 
@@ -31,6 +35,7 @@ export async function runDirectOllamaTurn({
       throw new Error(`Local model request failed (HTTP ${res.status})`)
     }
     const data = await res.json()
+    if (signal?.aborted) return { ok: false, cancelled: true, turnId, model }
     const reply = String(data?.choices?.[0]?.message?.content || '').trim()
     if (!reply) throw new Error('Local model returned an empty response.')
     onEvent({ type: 'turn.started', turnId })
@@ -39,5 +44,6 @@ export async function runDirectOllamaTurn({
     return { ok: true, turnId, model }
   } finally {
     clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
   }
 }

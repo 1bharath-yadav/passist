@@ -55,6 +55,7 @@ class PipeWireWorker:
     self.playing = False
     self._out_lock = threading.Lock()
     self._play_lock = threading.Lock()
+    self._ducker_lock = threading.Lock()
     self._play_queue: queue.Queue[tuple[str, object]] = queue.Queue()
     self._play_proc: subprocess.Popen[bytes] | None = None
     self._draining_proc: subprocess.Popen[bytes] | None = None
@@ -147,13 +148,15 @@ class PipeWireWorker:
       if kind == "clear":
         self._close_play_proc(wait_drain=False)
         started_ids.clear()
-        self.playing = False
-        self._sync_ducker()
+        with self._ducker_lock:
+          self.playing = False
+          self._sync_ducker_locked()
         continue
       if kind == "chunk":
         pcm_bytes, rid = payload  # type: ignore[misc]
-        self.playing = True
-        self._sync_ducker()
+        with self._ducker_lock:
+          self.playing = True
+          self._sync_ducker_locked()
         with self._play_lock:
           if self._play_proc is None or self._play_proc.poll() is not None:
             self._play_proc = self._open_play_proc()
@@ -173,10 +176,11 @@ class PipeWireWorker:
         started_ids.discard(rid)
         if rid:
           self.emit({"type": "playback.ended", "responseId": rid})
-        self.playing = False
-        self._sync_ducker()
+        with self._ducker_lock:
+          self.playing = False
+          self._sync_ducker_locked()
 
-  def _sync_ducker(self) -> None:
+  def _sync_ducker_locked(self) -> None:
     if self.capture_enabled or self.playing:
       self.ducker.start()
     else:
@@ -226,20 +230,25 @@ class PipeWireWorker:
       self._cap_proc = None
 
   def set_capture(self, enabled: bool) -> None:
-    if enabled == self.capture_enabled:
-      return
-    self.capture_enabled = enabled
+    with self._ducker_lock:
+      if enabled == self.capture_enabled:
+        return
     if enabled:
       self.headphones = is_headphone_output()
       self.barge_in = BargeInDetector(headphones=self.headphones)
       if not self.headphones and not self.aec.active:
         self.aec.start()
-      self._sync_ducker()
+      with self._ducker_lock:
+        self.capture_enabled = True
+        self._sync_ducker_locked()
       if self._cap_thread is None or not self._cap_thread.is_alive():
         self._cap_stop.clear()
         self._cap_thread = threading.Thread(target=self._capture_loop, daemon=True)
         self._cap_thread.start()
     else:
+      with self._ducker_lock:
+        self.capture_enabled = False
+        self._sync_ducker_locked()
       self._cap_stop.set()
       proc = self._cap_proc
       if proc is not None and proc.poll() is None:
@@ -248,7 +257,6 @@ class PipeWireWorker:
         self._cap_thread.join(timeout=0.5)
       self._cap_thread = None
       self.aec.stop()
-      self._sync_ducker()
 
   def clear_playback(self) -> None:
     while not self._play_queue.empty():

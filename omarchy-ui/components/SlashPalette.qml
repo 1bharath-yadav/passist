@@ -19,10 +19,11 @@ Rectangle {
 
   readonly property int rowHeight: Style.space(30)
   readonly property int maxVisibleRows: 6
+  readonly property int maxHeight: parent && parent.height > 0 ? Math.min(Style.space(220), parent.height) : Style.space(220)
 
   visible: open
   height: visible
-    ? Math.min(Style.space(220), headerItem.height + Math.max(1, Math.min(maxVisibleRows, items.length)) * rowHeight + Style.space(10))
+    ? Math.min(maxHeight, headerItem.height + Math.max(1, Math.min(maxVisibleRows, items.length)) * rowHeight + Style.space(10))
     : 0
   radius: Style.cornerRadius > 0 ? Style.cornerRadius : 10
   color: Commons.Color.popups.background
