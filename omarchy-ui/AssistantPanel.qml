@@ -208,9 +208,7 @@ FloatingWindow {
     focusInputSoon()
   }
 
-  function applyPatch(patch) {
-    for (var key in patch) root[key] = patch[key]
-  }
+  function applyPatch(patch) { for (const key in patch) root[key] = patch[key] }
 
   function voiceState() {
     return {

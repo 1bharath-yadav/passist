@@ -1,6 +1,6 @@
 # Gateway cutover
 
-Passist now runs the Node.js qwen-audio-agent gateway on loopback port `3101`. The old Rust service on port `8765` is no longer part of the project.
+Passist now runs the Node.js qwen-audio-agent gateway on loopback port `3101`. The old Rust service (which previously occupied port `8765`) is no longer part of the project; port `8765` is now used optionally by `passist-s2s.service` (`src/s2s/`) for local speech-to-speech.
 
 Run:
 

@@ -27,7 +27,7 @@ and optional local AI stack (`ollama`, `ptts`, `whisper-server` / `whisper-cli`,
 `opencode` / `codex` / `claude`).
 
 ```bash
-git clone --recurse-submodules https://github.com/bharathbilla/passist.git
+git clone --recurse-submodules https://github.com/1bharath-yadav/passist.git
 cd passist
 ./install.sh
 ```
