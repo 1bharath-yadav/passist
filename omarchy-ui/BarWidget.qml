@@ -1,462 +1,336 @@
-pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
-import Quickshell.Hyprland
 import qs.Commons
-import qs.Ui
-import "ui" as PassistUi
-import "ui/components" as PassistComponents
-import "ui/components/Markdown.js" as Markdown
+import qs.Commons as Commons
+import qs.Ui as Ui
+import "components"
 
-BarWidget {
+// Compact icon-only Omarchy bar widget for Passist.
+// Owns one persistent passist-client.mjs process, IPC commands, and optional corner Voice HUD.
+Ui.BarWidget {
   id: root
-  moduleName: "io.github.bharath.omarchy-ai"
 
   property var panelRef: null
   readonly property bool opened: !!(panelRef && panelRef.visible)
-  property string tickerText: ""
-  property string lastVoiceEventKey: ""
-  property bool liveActive: false
-  // One passist-client process serves the bar, the panel and the voice session.
-  // Typed text and speech share its single gateway connection.
+  readonly property bool barSessionLocked: !!(bar && bar.sessionLocked)
+
   property string clientState: "offline"
+  property bool gatewayConnected: false
+  property bool voiceReady: false
+  property string voiceStateName: "idle"
+  property string voiceError: ""
+  property bool voiceMuted: true
+  property bool pttActive: false
+  property bool busy: false
+  property bool speaking: false
+  property real inputLevel: 0
+  property real outputLevel: 0
+  property bool voiceHudEnabled: false
+  property var pendingPermission: null
+
   property int callSeq: 0
   property var pendingCalls: ({})
   property bool shuttingDown: false
-  property bool voiceMuted: true // the client starts muted; the hotkey opens the mic
-  readonly property string projectRoot: Quickshell.env("PASSIST_ROOT") || (Quickshell.env("HOME") + "/projects/passist")
-  readonly property bool tickerActive: tickerText.length > 0
-  readonly property int iconHeight: Math.min(26, Math.max(22, barSize - Style.space(1)))
-  readonly property int iconWidth: Math.round(iconHeight * (190.0 / 160.0))
+  property string lastVoiceEventKey: ""
 
-  implicitWidth: vertical
-    ? Style.bar.iconSlot
-    : Style.space(tickerActive ? 250 : 42)
-  implicitHeight: barSize
-
-  Behavior on implicitWidth {
-    NumberAnimation {
-      duration: 180
-      easing.type: Easing.OutCubic
-    }
+  readonly property url idleIconUrl: Qt.resolvedUrl("assets/robot-idle.svg")
+  readonly property url activeIconUrl: Qt.resolvedUrl("assets/robot-active.svg")
+  readonly property string projectRoot: {
+    var envRoot = String(Quickshell.env("PASSIST_ROOT") || "").trim()
+    if (envRoot.length > 0) return envRoot
+    var fileRoot = String(rootPathFile.text || "").trim()
+    if (fileRoot.length > 0) return fileRoot
+    return Quickshell.env("HOME") + "/projects/passist"
   }
 
-  function compact(value, maxChars) {
-    var cleaned = String(value || "")
-      .split(String.fromCharCode(13)).join(" ")
-      .split(String.fromCharCode(10)).join(" ")
-      .split(String.fromCharCode(9)).join(" ")
-    while (cleaned.indexOf("  ") >= 0) cleaned = cleaned.replace("  ", " ")
-    cleaned = cleaned.trim()
-    return cleaned.length > maxChars ? cleaned.slice(0, maxChars - 1) + "…" : cleaned
-  }
+  implicitWidth: vertical ? barSize : Style.bar.iconSlot
+  implicitHeight: vertical ? Style.bar.iconSlot : barSize
 
-  function showResponse(text) {
-    var cleaned = compact(Markdown.cleanAssistantText(text), 360)
-    if (!cleaned.length || cleaned === tickerText) return
-    tickerText = cleaned
-  }
-
-  function consumeVoiceEvent(raw) {
-    var event
-    try {
-      event = JSON.parse(String(raw || "{}"))
-    } catch (error) {
-      return
-    }
-
-    var id = String(event.id || "")
-    var status = String(event.status || "")
-    if (status === "idle" || status === "stopped") {
-      liveActive = false
-      lastVoiceEventKey = ""
-      tickerText = ""
-      return
-    }
-    liveActive = true
-    if (!id || !status) return
-    var key = id + "|" + status + "|" + Number(event.updated_at_ms || 0)
-      + "|" + String(event.response || "").length
-    if (key === lastVoiceEventKey) return
-    lastVoiceEventKey = key
-
-    // A finished turn leaves its answer on the bar briefly, then the bar goes idle.
-    if (status === "completed" || status === "failed") tickerClearTimer.restart()
-    else tickerClearTimer.stop()
-
-    if (status === "tool_running") {
-      var tc = event.tool_call || ({})
-      var tName = String(tc.name || "agent")
-      var tSummary = tc.args && tc.args.objective ? String(tc.args.objective)
-        : (tc.args && tc.args.task ? String(tc.args.task)
-        : (tc.args && tc.args.path ? String(tc.args.path) : ""))
-      showResponse("[" + tName + "] " + (tSummary.length > 0 ? tSummary : "Running..."))
-    } else if (status === "tool_completed") {
-      var tcDone = event.tool_call || ({})
-      var tDoneName = String(tcDone.name || "agent")
-      showResponse("[" + tDoneName + "] Done")
-    } else if (status === "transcribed") {
-      showResponse("You: " + String(event.text || ""))
-    } else if (status === "streaming") {
-      showResponse(String(event.response || ""))
-    } else if (status === "completed") {
-      showResponse(String(event.response || ""))
-    } else if (status === "failed") {
-      showResponse("Voice request failed")
-    }
-  }
-
-  onTickerTextChanged: {
-    tickerAnimation.stop()
-    hoverTickerTimer.stop()
-    tickerLabel.x = 0
-    if (root.tickerActive && hoverArea.containsMouse) hoverTickerTimer.restart()
+  Commons.WatchedFile {
+    id: rootPathFile
+    path: Qt.resolvedUrl("passist-root.txt")
   }
 
   function ensurePanel() {
-    if (panelRef) return
+    if (panelRef) return true
     panelRef = panelComponent.createObject(null, {})
     if (!panelRef) {
       console.warn("[Passist] Could not create AssistantPanel:", panelComponent.errorString())
-      return
+      return false
     }
-    panelRef.visible = false
+    panelRef.host = root
+    panelRef.pendingPermission = root.pendingPermission
+    panelRef.clientStatus(root.clientState)
+    return true
   }
 
   function open() {
-    ensurePanel()
-    if (panelRef) panelRef.openPanel()
+    if (!ensurePanel()) return
+    panelRef.openPanel()
   }
 
   function close() {
     if (panelRef) panelRef.closePanel()
   }
 
-  // The icon opens the panel, closes it, or, if it is open somewhere else (another workspace),
-  // brings it here. Whether the panel is "visible" is not enough to decide: a click on a panel
-  // that is open elsewhere used to close it, which looked like the icon doing nothing.
   function toggle() {
-    ensurePanel()
-    if (!panelRef) return
-    if (!panelRef.visible) open()
-    else panelProbe.running = true
+    if (opened) close()
+    else open()
   }
 
-  function decideToggle(raw) {
-    if (!panelRef) return
-    var windows = []
-    try { windows = JSON.parse(String(raw || "[]")) } catch (error) { windows = [] }
-    var found = null
-    for (var i = 0; i < windows.length; i++) {
-      if (windows[i].title === "Passist" && windows[i].mapped !== false) { found = windows[i]; break }
-    }
-    var here = Hyprland.focusedWorkspace
-    if (!found) {
-      // Marked visible, but there is no window: open it again instead of "closing" nothing.
-      panelRef.visible = false
-      Qt.callLater(function() { root.open() })
-    } else if (here && found.workspace && String(found.workspace.name) !== String(here.name)) {
-      panelRef.summon()
-    } else {
-      close()
-    }
+  function panelClosed() {
+    // Keep lazy instance created once opened; hide without extra churn.
   }
 
-  Process {
-    id: panelProbe
-    command: ["hyprctl", "-j", "clients"]
-    running: false
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.decideToggle(text)
-    }
+  function setVoiceHudEnabled(enabled) {
+    voiceHudEnabled = !!enabled
   }
 
-  function togglePanel() {
-    toggle()
+  function syncSettingsSnapshot(settings) {
+    if (!settings) return
+    if (settings.voiceHud !== undefined) voiceHudEnabled = !!settings.voiceHud
+    else if (settings.voiceHudEnabled !== undefined) voiceHudEnabled = !!settings.voiceHudEnabled
+  }
+
+  function respondPermission(decision) {
+    var perm = root.pendingPermission
+    if (!perm || !perm.id) return
+    root.pendingPermission = null
+    if (panelRef) panelRef.pendingPermission = null
+    clientCall({
+      cmd: "permission_respond",
+      permission_id: String(perm.id),
+      decision: String(decision || "once"),
+      source: String(perm.source || "client_tool")
+    })
   }
 
   function triggerPress(button) {
-    if (button === Qt.LeftButton) togglePanel()
+    if (button === Qt.RightButton || button === Qt.MiddleButton) toggleVoice()
+    else toggle()
   }
 
-  // Sends one JSON command to the client. When `callback` is given it is called
-  // with (result, error) once the client answers the request id. Returns false
-  // (after calling back with an error) if the client is not running.
   function clientCall(cmd, callback) {
-    if (!clientProcess.running) {
-      if (callback) callback(null, "The assistant client is not running.")
-      return false
-    }
+    var payload = Object.assign({}, cmd)
     var id = "c" + (++callSeq)
-    var payload = ({ id: id })
-    for (var key in cmd) payload[key] = cmd[key]
+    payload.id = id
     if (callback) pendingCalls[id] = callback
+    if (!clientProcess.running) clientProcess.running = true
     clientProcess.write(JSON.stringify(payload) + "\n")
-    return true
+    return id
   }
 
   function failPendingCalls(message) {
-    var waiting = pendingCalls
+    var map = pendingCalls
     pendingCalls = ({})
-    for (var id in waiting) {
-      try { waiting[id](null, message) } catch (error) { console.warn("[Passist] call callback failed:", error) }
+    var keys = Object.keys(map)
+    for (var i = 0; i < keys.length; i++) {
+      var cb = map[keys[i]]
+      if (typeof cb === "function") cb(null, message)
     }
   }
 
   function setVoiceMuted(muted) {
-    voiceMuted = muted
-    tickerClearTimer.stop()
-    if (muted) {
-      liveActive = false
-      lastVoiceEventKey = ""
-      tickerText = ""
-    } else if (clientState === "ready") {
-      liveActive = true
-      showResponse("Listening…")
-    } else {
-      liveActive = false
-      showResponse("Connecting…")
-    }
+    voiceMuted = !!muted
+    clientCall({ cmd: "mute", on: voiceMuted })
   }
 
-  // Opens or closes the microphone (the old `live-toggle`). Typed prompts never need this.
   function toggleVoice() {
-    return clientCall({ cmd: "mute", on: "toggle" })
+    if (!gatewayConnected) return "offline"
+    setVoiceMuted(!voiceMuted)
+    return voiceMuted ? "muted" : "listening"
+  }
+
+  function pttControl(action) {
+    if (!gatewayConnected) return "offline"
+    var mode = String(action || "toggle").toLowerCase()
+    var nextActive = mode === "start" ? true : (mode === "stop" ? false : !pttActive)
+    pttActive = nextActive
+    voiceMuted = !nextActive
+    clientCall({ cmd: "ptt", active: nextActive })
+    return nextActive ? "listening" : "muted"
+  }
+
+  function computeVoiceState() {
+    if (!gatewayConnected) return "offline"
+    if (voiceStateName === "circuit_open" || voiceStateName === "unavailable") return "unavailable"
+    return voiceMuted ? "muted" : "listening"
   }
 
   function consumeClientLine(raw) {
-    var line
-    try {
-      line = JSON.parse(String(raw || ""))
-    } catch (error) {
-      return
-    }
+    var trimmed = String(raw || "").trim()
+    if (!trimmed) return
+    var msg
+    try { msg = JSON.parse(trimmed) } catch { return }
 
-    if (line.kind === "voice") {
-      var eventJson = JSON.stringify(line.event || ({}))
-      root.consumeVoiceEvent(eventJson)
-      if (root.panelRef) root.panelRef.consumeVoiceEvent(eventJson)
-    } else if (line.kind === "result") {
-      var callback = pendingCalls[String(line.id)]
-      if (!callback) return
-      delete pendingCalls[String(line.id)]
-      try {
-        callback(line.result === undefined ? null : line.result, line.error ? String(line.error) : "")
-      } catch (error) {
-        console.warn("[Passist] call callback failed:", error)
+    if (msg.kind === "voice_status") {
+      gatewayConnected = !!msg.gatewayConnected
+      voiceReady = !!msg.voiceReady
+      voiceStateName = String(msg.voiceState || "idle")
+      voiceError = String(msg.voiceError || "")
+      if (msg.muted !== undefined) voiceMuted = !!msg.muted
+      if (msg.pttActive !== undefined) pttActive = !!msg.pttActive
+      if (!gatewayConnected) clientState = "offline"
+      else if (voiceReady || voiceStateName === "circuit_open" || voiceStateName === "unavailable") clientState = "ready"
+    } else if (msg.kind === "status") {
+      var st = String(msg.state || "")
+      if (st === "muted") { voiceMuted = true; speaking = false }
+      else if (st === "unmuted") voiceMuted = false
+      else if (st === "ptt") pttActive = !!msg.active
+      else if (st === "audio_status") {
+        speaking = !!msg.speaking
+        if (msg.inputLevel !== undefined) inputLevel = Number(msg.inputLevel) || 0
+        if (msg.outputLevel !== undefined) outputLevel = Number(msg.outputLevel) || 0
+      } else if (st === "offline" || st === "connecting" || st === "connected" || st === "ready") {
+        clientState = st
+        gatewayConnected = st !== "offline"
+        if (st === "ready") {
+          clientCall({ cmd: "get_settings", extended: true }, function(res) {
+            if (res) root.syncSettingsSnapshot(res)
+          })
+        }
+        if (panelRef) panelRef.clientStatus(st)
       }
-    } else if (line.kind === "status") {
-      var state = String(line.state || "")
-      if (state === "muted" || state === "unmuted") {
-        root.setVoiceMuted(state === "muted")
-        return
-      }
-      clientState = state
-      if (!voiceMuted) {
-        if (clientState === "ready") {
-          liveActive = true
-          showResponse("Listening…")
-        } else {
-          liveActive = false
-          showResponse("Connecting…")
+    } else if (msg.kind === "permission") {
+      if (msg.action === "requested" && msg.permission) {
+        root.pendingPermission = msg.permission
+        if (!opened) open()
+        if (panelRef) panelRef.pendingPermission = msg.permission
+      } else if (msg.action === "resolved") {
+        if (root.pendingPermission && (!msg.id || String(root.pendingPermission.id) === String(msg.id))) {
+          root.pendingPermission = null
+          if (panelRef) panelRef.pendingPermission = null
         }
       }
-      if (root.panelRef) root.panelRef.clientStatus(clientState)
-    } else if (line.kind === "error") {
-      console.warn("[Passist] client:", String(line.message || ""))
+    } else if (msg.kind === "voice" && msg.event) {
+      var evType = String(msg.event.type || "")
+      if (evType === "response.started") { busy = true }
+      else if (evType === "response.completed" || evType === "response.failed" || evType === "response.cancelled" || evType === "task.completed" || evType === "task.failed") {
+        busy = false
+        speaking = false
+      }
+      if (panelRef) panelRef.consumeVoiceEvent(JSON.stringify(msg.event))
+    } else if (msg.kind === "result" && msg.id && pendingCalls[msg.id]) {
+      var cb = pendingCalls[msg.id]
+      delete pendingCalls[msg.id]
+      if (typeof cb === "function") cb(msg.result || null, msg.error || "")
+    }
+  }
+
+  readonly property string barTooltip: {
+    if (!gatewayConnected) return "Passist: gateway offline"
+    if (voiceStateName === "circuit_open" || voiceStateName === "unavailable") {
+      return "Passist: " + (voiceError || "voice offline")
+    }
+    if (speaking) return "Passist: speaking"
+    if (busy) return "Passist: thinking"
+    if (!voiceMuted) return "Passist: listening (click for chat, right-click to mute)"
+    return "Passist (click for chat, right-click for voice)"
+  }
+
+  Component {
+    id: panelComponent
+    AssistantPanel {}
+  }
+
+  VoiceHud {
+    hostWidget: root
+  }
+
+  RobotFace {
+    anchors.centerIn: parent
+    active: root.voiceReady
+    busy: root.busy
+    speaking: root.speaking
+    muted: root.voiceMuted
+    voiceState: root.voiceStateName
+    gatewayConnected: root.gatewayConnected
+    inputLevel: root.inputLevel
+    outputLevel: root.outputLevel
+    idleIconSource: root.idleIconUrl
+    activeIconSource: root.activeIconUrl
+  }
+
+  MouseArea {
+    anchors.fill: parent
+    hoverEnabled: true
+    acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+    cursorShape: Qt.PointingHandCursor
+    onClicked: function(mouse) { root.triggerPress(mouse.button) }
+    ToolTip.visible: containsMouse
+    ToolTip.text: root.barTooltip
+    ToolTip.delay: 450
+  }
+
+  Process {
+    id: clientProcess
+    running: true
+    command: ["/usr/bin/env", "node", root.projectRoot + "/client/passist-client.mjs", "--start-muted"]
+    stdinEnabled: true
+
+    stdout: SplitParser {
+      onRead: function(line) { root.consumeClientLine(line) }
+    }
+
+    onExited: function() {
+      root.gatewayConnected = false
+      root.voiceReady = false
+      root.clientState = "offline"
+      root.failPendingCalls("Assistant client stopped")
+      if (root.panelRef) root.panelRef.clientStatus("offline")
+      if (!root.shuttingDown) restartTimer.restart()
+    }
+  }
+
+  Timer {
+    id: restartTimer
+    interval: 2500
+    onTriggered: {
+      if (!root.shuttingDown && !clientProcess.running) clientProcess.running = true
     }
   }
 
   IpcHandler {
     target: "passist"
     function receiveTranscript(eventJson: string): string {
-      root.consumeVoiceEvent(eventJson)
       if (root.panelRef) root.panelRef.consumeVoiceEvent(eventJson)
       return "ok"
     }
-    function toggleVoice(): string {
-      if (root.clientState !== "ready") return "offline"
-      return root.toggleVoice() ? (root.voiceMuted ? "listening" : "muted") : "offline"
-    }
-    function voiceState(): string {
-      return root.clientState === "ready" ? (root.voiceMuted ? "muted" : "listening") : "offline"
-    }
+    function toggleVoice(): string { return root.toggleVoice() }
+    function ptt(action: string): string { return root.pttControl(action) }
+    function voiceState(): string { return root.computeVoiceState() }
     function ask(text: string): string {
-      var value = String(text || "").trim()
-      if (!value.length) return "empty"
-      var session = root.panelRef && root.panelRef.sessionId ? root.panelRef.sessionId : "voice-default"
-      var sent = root.clientCall({ cmd: "send_prompt", text: value, session_id: session }, function(result, error) {
-        if (error && error.length) console.warn("[Passist] ask failed:", error)
-      })
-      return sent ? "sent" : "offline"
+      var clean = String(text || "").trim()
+      if (!clean) return "empty"
+      var sid = root.panelRef ? root.panelRef.sessionId : ""
+      var payload = { cmd: "send_prompt", id: "ipc-" + Date.now(), prompt: clean }
+      if (sid.length > 0) payload.session_id = sid
+      root.clientCall(payload)
+      return "ok"
     }
     function panel(action: string): string {
-      var verb = String(action || "toggle")
-      if (verb === "open") root.open()
-      else if (verb === "close") root.close()
-      else if (verb === "toggle") { root.toggle(); return "toggling" }
-      else if (verb !== "state") return "usage: panel open|close|toggle|state"
-      return root.panelRef && root.panelRef.visible ? "open" : "closed"
+      var op = String(action || "toggle").toLowerCase()
+      if (op === "open") root.open()
+      else if (op === "close") root.close()
+      else if (op === "state") return root.opened ? "open" : "closed"
+      else root.toggle()
+      return root.opened ? "open" : "closed"
     }
     function currentSessionId(): string {
       return root.panelRef ? root.panelRef.sessionId : ""
     }
   }
 
-  Component {
-    id: panelComponent
-    PassistUi.AssistantPanel {
-      host: root
-      onResponseTicker: function(text) { root.showResponse(text) }
-      onVisibleChanged: {
-        if (!visible) root.forceActiveFocus()
-      }
-    }
-  }
-
-  Item {
-    id: robotContainer
-    width: root.iconWidth
-    height: root.iconHeight
-    x: root.tickerActive && !root.vertical ? Style.space(4) : Math.round((root.width - width) / 2)
-    y: Math.round((root.height - height) / 2)
-
-    PassistComponents.RobotFace {
-      anchors.fill: parent
-      hovered: hoverArea.containsMouse
-      stateMode: (root.liveActive || root.tickerActive) ? "active" : "idle"
-    }
-  }
-
-  Item {
-    id: tickerViewport
-    visible: root.tickerActive && !root.vertical
-    x: robotContainer.x + robotContainer.width + Style.space(6)
-    y: 0
-    width: Math.max(0, root.width - x - Style.space(5))
-    height: root.barSize
-    clip: true
-
-    Text {
-      id: tickerLabel
-      x: 0
-      width: hoverArea.containsMouse ? implicitWidth : tickerViewport.width
-      anchors.verticalCenter: parent.verticalCenter
-      text: root.tickerText
-      color: "#cbd3e4"
-      font.family: Style.font.family
-      font.pixelSize: 11
-      elide: hoverArea.containsMouse ? Text.ElideNone : Text.ElideRight
-      verticalAlignment: Text.AlignVCenter
-      wrapMode: Text.NoWrap
-    }
-  }
-
-  Timer {
-    id: hoverTickerTimer
-    interval: 380
-    repeat: false
-    onTriggered: {
-      if (hoverArea.containsMouse && root.tickerActive
-          && tickerLabel.implicitWidth > tickerViewport.width)
-        tickerAnimation.start()
-    }
-  }
-
-  NumberAnimation {
-    id: tickerAnimation
-    target: tickerLabel
-    property: "x"
-    from: 0
-    to: Math.min(0, tickerViewport.width - tickerLabel.implicitWidth)
-    duration: Math.max(1400, (tickerLabel.implicitWidth - tickerViewport.width) * 30)
-    easing.type: Easing.OutCubic
-  }
-
-  // The one passist-client: mic + speaker + gateway connection + the panel's
-  // data layer (sessions, history, prompts, settings). Started with the bar,
-  // restarted with a short back-off if it ever exits.
-  Process {
-    id: clientProcess
-    command: ["/usr/bin/env", "node", root.projectRoot + "/client/passist-client.mjs", "--start-muted"]
-    workingDirectory: root.projectRoot
-    environment: ({
-      PATH: Quickshell.env("HOME") + "/.local/share/mise/shims:" + Quickshell.env("HOME") + "/.local/bin:" + Quickshell.env("PATH")
-    })
-    stdinEnabled: true
-    running: true
-
-    stdout: SplitParser {
-      onRead: function(data) { root.consumeClientLine(data) }
-    }
-    stderr: SplitParser {
-      onRead: function(data) { console.warn("[Passist client]", data) }
-    }
-
-    onExited: function(exitCode, exitStatus) {
-      root.clientState = "offline"
-      root.voiceMuted = true
-      root.failPendingCalls("The assistant client stopped.")
-      if (root.panelRef) root.panelRef.clientStatus("offline")
-      if (!root.shuttingDown) clientRestartTimer.restart()
-    }
-  }
-
-  Timer {
-    id: clientRestartTimer
-    interval: 2000
-    repeat: false
-    onTriggered: clientProcess.running = true
-  }
-
-  Timer {
-    id: tickerClearTimer
-    interval: 9000
-    repeat: false
-    onTriggered: {
-      root.lastVoiceEventKey = ""
-      if (root.voiceMuted) {
-        root.liveActive = false
-        root.tickerText = ""
-      } else {
-        // The mic is still open: fall back to the listening indicator, never to "idle".
-        root.tickerText = ""
-        root.showResponse("Listening…")
-      }
-    }
-  }
-
-  MouseArea {
-    id: hoverArea
-    anchors.fill: parent
-    hoverEnabled: true
-    cursorShape: Qt.PointingHandCursor
-    acceptedButtons: Qt.LeftButton
-
-    onEntered: hoverTickerTimer.restart()
-    onExited: {
-      hoverTickerTimer.stop()
-      tickerAnimation.stop()
-      tickerLabel.x = 0
-    }
-    onClicked: root.togglePanel()
-  }
-
-  Component.onCompleted: root.ensurePanel()
-
   Component.onDestruction: {
-    root.shuttingDown = true
-    clientRestartTimer.stop()
+    shuttingDown = true
     if (clientProcess.running) {
-      clientProcess.write('{"cmd":"quit"}\n')
-      clientProcess.running = false
+      clientProcess.write(JSON.stringify({ cmd: "quit" }) + "\n")
     }
-    if (root.panelRef) {
-      root.panelRef.visible = false
-      root.panelRef.destroy()
-      root.panelRef = null
+    if (panelRef) {
+      panelRef.destroy()
+      panelRef = null
     }
   }
 }
