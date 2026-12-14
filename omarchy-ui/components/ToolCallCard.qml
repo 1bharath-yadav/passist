@@ -1,11 +1,10 @@
-pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Layouts
-import QtQuick.Controls
+import QtQuick.Effects
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
+// Compact single-line expandable tool-call card (no pulsing dots or tier pills).
 Rectangle {
   id: root
 
@@ -20,161 +19,150 @@ Rectangle {
 
   readonly property bool isRunning: status === "running"
   readonly property bool isFailed: status === "failed"
+  readonly property color accentColor: isFailed
+    ? Commons.Color.urgent
+    : (isRunning ? Commons.Color.warning : Commons.Color.accent)
 
-  function formatSummary() {
-    if (toolArgs && toolArgs.objective) {
-      return String(toolArgs.objective)
-    }
-    if (toolArgs && toolArgs.instruction) {
-      return String(toolArgs.instruction)
-    }
-    if (toolArgs && toolArgs.task) {
-      return String(toolArgs.task)
-    }
-    if (toolArgs && toolArgs.prompt) {
-      return String(toolArgs.prompt)
-    }
-    if (toolArgs && toolArgs.command) {
-      return String(toolArgs.command)
-    }
-    if (toolArgs && toolArgs.path) {
-      return String(toolArgs.path)
-    }
-    if (toolArgs && toolArgs.name) {
-      return String(toolArgs.name)
-    }
+  readonly property string targetSummary: {
+    if (toolArgs.command) return String(toolArgs.command)
+    if (toolArgs.path) return String(toolArgs.path)
+    if (toolArgs.task) return String(toolArgs.task)
+    if (toolArgs.query) return String(toolArgs.query)
+    if (toolArgs.text) return String(toolArgs.text)
+    if (toolArgs.pattern) return String(toolArgs.pattern)
     return ""
   }
 
-  width: parent ? parent.width : implicitWidth
-  implicitHeight: expanded ? headerRow.height + detailsColumn.height + Style.space(12) : headerRow.height + Style.space(8)
-  radius: 8
-  color: headerMouseArea.containsMouse ? Util.alpha(Commons.Color.popups.text, 0.08) : Util.alpha(Commons.Color.popups.text, 0.04)
-  border.width: 1
-  border.color: Util.alpha(Commons.Color.popups.text, 0.12)
-
-  Behavior on color { ColorAnimation { duration: 120 } }
-
-  Behavior on implicitHeight {
-    NumberAnimation {
-      duration: 150
-      easing.type: Easing.OutCubic
-    }
+  readonly property string outputPreview: {
+    if (!toolResult) return ""
+    var txt = typeof toolResult === "string"
+      ? toolResult
+      : String(toolResult.stdout || toolResult.output || toolResult.content || toolResult.error || JSON.stringify(toolResult))
+    return txt.trim().slice(0, 1200)
   }
 
+  width: parent ? parent.width : implicitWidth
+  implicitHeight: contentCol.implicitHeight + Style.space(12)
+  radius: Style.cornerRadius > 0 ? Math.min(Style.cornerRadius, 10) : 8
+  color: Util.alpha(Commons.Color.popups.text, 0.04)
+  border.width: 1
+  border.color: isFailed ? Util.alpha(Commons.Color.urgent, 0.35) : Util.alpha(Commons.Color.popups.text, 0.1)
+
   Column {
-    id: mainColumn
-    anchors.fill: parent
+    id: contentCol
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.top: parent.top
     anchors.margins: Style.space(6)
-    spacing: Style.space(4)
+    spacing: Style.space(6)
 
     Item {
-      id: headerRow
       width: parent.width
-      height: 24
+      height: Style.space(22)
 
-      RowLayout {
-        anchors.fill: parent
+      Row {
+        anchors.left: parent.left
+        anchors.right: chevronWrap.left
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.rightMargin: Style.space(6)
         spacing: Style.space(6)
 
-        Rectangle {
-          id: statusDot
-          width: 8
-          height: 8
-          radius: 4
-          color: root.isRunning ? Commons.Color.accent : (root.isFailed ? Commons.Color.urgent : Commons.Color.accent)
-
-          SequentialAnimation on opacity {
-            running: root.isRunning
-            loops: Animation.Infinite
-            NumberAnimation { from: 1.0; to: 0.2; duration: 600; easing.type: Easing.InOutQuad }
-            NumberAnimation { from: 0.2; to: 1.0; duration: 600; easing.type: Easing.InOutQuad }
-          }
+        Image {
+          id: toolIcon
+          width: 13
+          height: 13
+          anchors.verticalCenter: parent.verticalCenter
+          source: Qt.resolvedUrl("../../assets/icons/tool.svg")
+          sourceSize.width: 20
+          sourceSize.height: 20
+          fillMode: Image.PreserveAspectFit
+          smooth: true
+          visible: false
         }
 
-        Image {
-          width: 14
-          height: 14
-          source: Qt.resolvedUrl("../../assets/icons/tool.svg")
-          sourceSize: Qt.size(14, 14)
-          opacity: 0.8
+        MultiEffect {
+          width: 13
+          height: 13
+          anchors.verticalCenter: parent.verticalCenter
+          source: toolIcon
+          colorization: 1.0
+          colorizationColor: root.accentColor
         }
 
         Text {
+          anchors.verticalCenter: parent.verticalCenter
           text: root.toolName
           color: Commons.Color.popups.text
           font.family: Style.font.family
-          font.pixelSize: 11
+          font.pixelSize: 12
           font.bold: true
         }
 
         Text {
-          Layout.fillWidth: true
-          text: root.formatSummary()
-          color: Util.alpha(Commons.Color.popups.text, 0.68)
+          visible: root.targetSummary.length > 0
+          width: Math.max(20, parent.width - Style.space(115))
+          anchors.verticalCenter: parent.verticalCenter
+          text: root.targetSummary
+          color: Util.alpha(Commons.Color.popups.text, 0.6)
           font.family: Style.font.family
           font.pixelSize: 11
           elide: Text.ElideRight
         }
+      }
+
+      Row {
+        id: chevronWrap
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Style.space(6)
 
         Text {
-          visible: root.durationMs > 0
-          text: root.durationMs + "ms"
-          color: Util.alpha(Commons.Color.popups.text, 0.5)
+          anchors.verticalCenter: parent.verticalCenter
+          text: root.isFailed ? "failed" : (root.isRunning ? "running" : (root.durationMs > 0 ? root.durationMs + "ms" : "done"))
+          color: root.accentColor
           font.family: Style.font.family
           font.pixelSize: 10
-          opacity: 0.7
         }
 
         Image {
+          id: chevImg
+          visible: root.outputPreview.length > 0
           width: 12
           height: 12
-          source: Qt.resolvedUrl("../../assets/icons/chevron-down.svg")
-          sourceSize: Qt.size(12, 12)
-          opacity: 0.7
-          rotation: root.expanded ? 180 : 0
-          Behavior on rotation { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+          anchors.verticalCenter: parent.verticalCenter
+          source: Qt.resolvedUrl(root.expanded ? "../../assets/icons/chevron-up.svg" : "../../assets/icons/chevron-down.svg")
+          sourceSize.width: 18
+          sourceSize.height: 18
+          fillMode: Image.PreserveAspectFit
+          opacity: 0.65
         }
       }
 
       MouseArea {
-        id: headerMouseArea
         anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
+        cursorShape: root.outputPreview.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
+        enabled: root.outputPreview.length > 0
         onClicked: root.expanded = !root.expanded
       }
     }
 
-    Column {
-      id: detailsColumn
+    Rectangle {
+      visible: root.expanded && root.outputPreview.length > 0
       width: parent.width
-      visible: root.expanded
-      spacing: Style.space(6)
-
-      Rectangle {
-        width: parent.width
-        height: 1
-        color: Util.alpha(Commons.Color.popups.text, 0.12)
-      }
+      height: visible ? outputTxt.implicitHeight + Style.space(10) : 0
+      radius: 6
+      color: Util.alpha(Commons.Color.background, 0.45)
 
       Text {
-        width: parent.width
-        text: "Parameters: " + JSON.stringify(root.toolArgs, null, 2)
-        color: Util.alpha(Commons.Color.popups.text, 0.85)
-        font.family: Style.font.family
+        id: outputTxt
+        anchors.fill: parent
+        anchors.margins: Style.space(5)
+        text: root.outputPreview
+        color: Util.alpha(Commons.Color.popups.text, 0.82)
+        font.family: Style.font.monoFamily || Style.font.family
         font.pixelSize: 11
-        wrapMode: Text.Wrap
-      }
-
-      Text {
-        visible: root.toolResult !== null
-        width: parent.width
-        text: "Result: " + (typeof root.toolResult === "string" ? root.toolResult : JSON.stringify(root.toolResult, null, 2))
-        color: root.isFailed ? Commons.Color.urgent : Commons.Color.accent
-        font.family: Style.font.family
-        font.pixelSize: 11
-        wrapMode: Text.Wrap
+        wrapMode: Text.WrapAnywhere
+        textFormat: Text.PlainText
       }
     }
   }

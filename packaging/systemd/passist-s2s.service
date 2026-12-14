@@ -1,0 +1,22 @@
+[Unit]
+Description=Passist local speech-to-speech bridge (127.0.0.1:8765)
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/passist
+EnvironmentFile=-%h/.config/qwaudio/config.env
+ExecStart=/usr/bin/env node src/s2s/index.mjs
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+KillMode=control-group
+Environment=PASSIST_S2S_HOST=127.0.0.1
+Environment=PASSIST_S2S_PORT=8765
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

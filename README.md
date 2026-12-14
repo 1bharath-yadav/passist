@@ -1,125 +1,90 @@
-# Passist -- realtime voice assistant
+# Passist -- local-first desktop & voice assistant
 
-Passist is a Node.js voice assistant built on the
-[qwen-audio-agent](vendor/qwen-audio-agent/) gateway. It connects a
-full-duplex Google Live or user-managed speech-to-speech voice frontend to a backend agent (OpenCode, Pi,
-Claude, ...) over ACP (Agent Client Protocol), with an Omarchy Quickshell desktop panel as the
-primary UI. The gateway listens on loopback only (`127.0.0.1:3101`).
+Passist is a Node.js + PipeWire + Omarchy desktop assistant built cleanly around
+the untouched `vendor/qwen-audio-agent` submodule.
+
+## Highlights
+
+- **Local or cloud voice (`speech-to-speech` / Gemini Live)**: Built-in loopback
+  `src/s2s/` bridge (`ws://127.0.0.1:8765/v1/realtime`) connects VAD + local STT +
+  Ollama tool-capable models (`gemma4:e2b`, `lfm3-omni:latest`, or any pulled model)
+  + streaming TTS (`ptts` or HTTP TTS), alongside cloud providers such as Gemini Live.
+- **Full-duplex PipeWire audio**: `src/frontend/pipewire-audio.py` uses PipeWire
+  WebRTC echo cancellation (`libpipewire-module-echo-cancel`), media ducking,
+  barge-in detection, and bounded supervisor crash recovery (`audio-pipewire.mjs`).
+- **Reliable state & offline isolation**: Circuit breaker and English error
+  normalization across realtime sockets, per-session ACP isolation (`ownerId::sessionId`),
+  supervisor isolation for ACP crashes, and direct text fallback when voice is offline.
+- **Minimal Omarchy UI & `/slash` palette**: Icon-only `BarWidget`, optional click-through
+  corner `VoiceHud`, compact `420x240` panel, inline `PermissionBanner` (`Ask`,
+  `Ask Higher Risk`, `Yolo`), fuzzy `/slash` commands, and single-page **Intelligence**
+  settings with **`Apply & Restart`**.
 
 ## Install
 
+Requirements: Node.js `>= 22.22.2`, Python 3 (`pipewire`, `pw-record`, `pw-play`),
+and optional local AI stack (`ollama`, `ptts`, `whisper-server` / `whisper-cli`,
+`opencode` / `codex` / `claude`).
+
 ```bash
+git clone --recurse-submodules https://github.com/1bharath-yadav/passist.git
+cd passist
 ./install.sh
 ```
 
-Requires Node.js >= 22.22.2. The installer pulls the gateway submodule,
-installs CLI tools (`passist-ctl`, `passist-dispatch.sh`) to
-`~/.local/bin`, registers a systemd user service, and deploys the Quickshell
-plugin when Omarchy is present. The gateway creates and owns
-`~/.config/qwaudio/config.env`.
+`install.sh` installs submodule dependencies cleanly, deploys `bin/passist-ctl`
+and `bin/passist-dispatch.sh`, installs `passist.service` and `passist-s2s.service`
+under `~/.config/systemd/user/`, syncs `omarchy-ui/`, and checks `/api/health`.
 
-Windows setup uses `install.ps1` from PowerShell. It initializes the same
-Node.js gateway and registers a scheduled task; Windows and macOS paths still
-need native smoke testing before release claims.
-
-## Quick start
+## Quick start (local S2S or Gemini Live)
 
 ```bash
-npm start                         # start the gateway
-passist-ctl toggle-voice          # Super+H: start/stop voice
-passist-ctl ask "summarize this"  # text query from the terminal
+# Configure local speech-to-speech with Ollama gemma4:e2b
+passist-ctl setup --provider speech-to-speech --voice-model gemma4:e2b --agent opencode --mode ask-higher-risk --pull
+
+# Or switch models / inspect health at any time
+passist-ctl models list
+passist-ctl models use lfm3-omni:latest
+passist-ctl doctor
+passist-ctl restart
 ```
 
-Click the bar robot icon to open the assistant panel.
+## Keybindings and CLI (`passist-ctl`)
 
-## Configuration
-
-Gateway settings are managed through the QML Settings panel or
-`~/.config/qwaudio/config.env` via `src/agent/gateway-settings.mjs`.
-`config/passist.env.example` is a reference template; copy its values into
-the gateway config rather than putting secrets in this repository. Key
-variables:
-
-| Variable | Purpose |
-|----------|---------|
-| `QWEN_AUDIO_REALTIME_PROVIDER` | Voice frontend (`google` or `speech-to-speech`) |
-| `QWEN_AUDIO_REALTIME_API_KEY` | Gemini Live API key (`GOOGLE_API_KEY` also works) |
-| `SPEECH_TO_SPEECH_REALTIME_URL` | User-managed speech-to-speech WebSocket endpoint |
-| `SPEECH_TO_SPEECH_AUTH_TOKEN` | Optional Bearer token for a proxy in front of that endpoint |
-| `AGENT_PROTOCOL` | Backend agent (`opencode`, `codex`, `claude`, ...) |
-| `GLINT_CLI` | Path to Glint's `cli/glint.js` (installer links it as `glint-cli`) |
-| `PASSIST_FEED_INTERVAL_MS` | Min ms between spoken progress updates |
-
-State (history, sessions, live transcript) is stored under
-`~/.local/state/passist/`.
+- `passist-ctl toggle-voice` (`Super+H`): toggle voice listening / mute
+- `passist-ctl ptt [start|stop|toggle]` (`Super+Alt+H`): push-to-talk
+- `passist-ctl panel [open|close|toggle|state]`: toggle the assistant panel
+- `passist-ctl ask "prompt"`: send a typed prompt to the active session
+- `passist-ctl setup | models | doctor [--json] | restart`
 
 ## Architecture
 
-```
-microphone
-  |  PortAudio 16 kHz capture (src/frontend/audio-python.mjs)
-  v
-passist-client.mjs  <-- JSON-lines bridge --> Quickshell QML panel
-  |
-  v
-qwen-audio-agent gateway (port 3101)
-  |  Gateway Client Protocol v6, WebSocket
-  v
-Google Live or HF speech-to-speech (full-duplex voice)
-  |
-  +-- client tools: read_file, write_file, shell, screenshot (bash CLIs: agent-desktop, glint-cli, grim, slurp)
-  +-- ACP backend: OpenCode over stdio JSON-RPC
-```
+- `extension/` — Passist-owned gateway boot (`server.mjs`, `bootstrap.mjs`, `register.mjs`)
+- `src/s2s/` — Loopback OpenAI GA `/v1/realtime` server (`VAD + STT + Ollama + TTS`)
+- `src/agent/` — Provider/model catalog, circuit breaker, error normalizer, ACP session scoping, probes, `config.env` writer
+- `src/session/` — Turn aggregator and durable per-session JSON files (`index.json`)
+- `src/frontend/` — PipeWire AEC audio supervisor, JSON-lines bridge, Ollama fallback, UI adapter
+- `src/tools/` — Unified `ask | ask-higher-risk | yolo` policy & client tools (`read_file`, `write_file`, `shell`, `screenshot`)
+- `client/` — Persistent `passist-client.mjs` bridge spawned once per bar widget
+- `omarchy-ui/` — Source-of-truth Quickshell QML widget, HUD, `/slash` palette, and settings
 
-- **extension/** -- composition root that hooks into the upstream gateway.
-- **src/** -- `agent/`, `session/`, `tools/`, `frontend/`, `memory/` layers.
-- **client/** -- `passist-client.mjs` (voice + UI bridge).
-- **omarchy-ui/** -- Quickshell QML plugin: `BarWidget.qml` (status bar
-  widget with 3-state animated SVGs), `AssistantPanel.qml` (floating
-  panel), shared components, Markdown renderer, `ToolCallCard.qml`.
-  Deploy changes with `omarchy-ui/sync.sh`.
-- **bin/** -- `passist-ctl` (Quickshell IPC control),
-  `passist-dispatch.sh` (OSTT agent dispatch for Super+Alt+H).
-- **config/** -- `ASSISTANT.md` (system prompt), `passist.env.example`.
-- **vendor/qwen-audio-agent/** -- upstream gateway (git submodule).
-- **packaging/systemd/** -- `passist.service` unit file.
-- **scripts/** -- `configure.mjs`, `import-legacy-history.mjs`.
-
-Frontend memory uses local Markdown files (`USER.md` + `MEMORY.md`) as
-hot prompt context.
-
-## API
-
-| Method | Path | Purpose |
-|--------|------|---------|
-| GET | `/api/health` | Health check |
-
-The gateway exposes the full qwen-audio-agent HTTP and WebSocket surface
-on port 3101. All endpoints are loopback-only.
-
-## Development
+## Validation
 
 ```bash
-npm test    # node:test suites under src/ and scripts/
-npm start   # start the gateway locally
+npm test
+python3 -m unittest discover -s src/frontend -p "test_*.py" -v
+npm run check:size
+bash -n install.sh bin/passist-ctl bin/passist-dispatch.sh omarchy-ui/sync.sh
+git diff --exit-code vendor/qwen-audio-agent
 ```
-
-## Desktop integration
-
-- **Super+H** -- toggle the Passist microphone through Quickshell IPC.
-- **Super+Alt+H** -- OSTT records until key release, dispatches the transcript
-  via `passist-dispatch.sh`, streams the response, and speaks it with PTTS.
-- **Panel** -- click the bar robot or run `passist-ctl ask "..."`.
-  Ctrl+O cycles panel sizes. Escape closes the composer, then the panel.
 
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
-- [Providers and agents](docs/PROVIDERS.md)
-- [Omarchy UI and voice integration](docs/OMARCHY-UI.md)
-- [Gateway cutover and migration notes](docs/MIGRATION.md)
-- [Efficiency notes](docs/EFFICIENCY.md)
+- [Providers and local S2S](docs/PROVIDERS.md)
+- [Omarchy UI and `/slash` commands](docs/OMARCHY-UI.md)
+- [Efficiency policy](docs/EFFICIENCY.md)
 
 ## License
 
-[Apache-2.0](LICENSE). The vendored qwen-audio-agent gateway is also Apache-2.0.
+Apache-2.0

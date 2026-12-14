@@ -32,16 +32,25 @@ install_file 755 "$ROOT/bin/passist-dispatch.sh" "$BIN_DIR/passist-dispatch.sh"
 # Remove legacy Rust binaries if present.
 rm -f "$BIN_DIR/passist" "$BIN_DIR/omarchy-ai"
 
-# Linux systemd service.
+# Linux systemd services.
 if command -v systemctl >/dev/null && [[ "$OS" == Linux ]]; then
   command -v curl >/dev/null || { echo 'curl is required for gateway health checks.' >&2; exit 1; }
   command -v python3 >/dev/null || { echo 'python3 is required for gateway health checks.' >&2; exit 1; }
   mkdir -p "$SERVICE_DIR"
+  UNIT_ROOT="$(printf '%s' "${ROOT//%/%%}" | sed 's/[&|\\]/\\&/g')"
+
   systemctl --user disable --now passist.service >/dev/null 2>&1 || true
   install_file 644 "$ROOT/packaging/systemd/passist.service" "$SERVICE_DIR/passist.service"
-  UNIT_ROOT="$(printf '%s' "${ROOT//%/%%}" | sed 's/[&|\\]/\\&/g')"
   sed -i "s|^WorkingDirectory=.*|WorkingDirectory=$UNIT_ROOT|" "$SERVICE_DIR/passist.service"
+
+  install_file 644 "$ROOT/packaging/systemd/passist-s2s.service" "$SERVICE_DIR/passist-s2s.service"
+  sed -i "s|^WorkingDirectory=.*|WorkingDirectory=$UNIT_ROOT|" "$SERVICE_DIR/passist-s2s.service"
+
   systemctl --user daemon-reload
+  CFG_ENV="${QWAUDIO_CONFIG_DIR:-$HOME/.config/qwaudio}/config.env"
+  if [[ -f "$CFG_ENV" ]] && grep -Eq '^QWEN_AUDIO_REALTIME_PROVIDER=speech-to-speech\s*$' "$CFG_ENV"; then
+    systemctl --user enable --now passist-s2s.service || true
+  fi
   if ! systemctl --user enable --now passist.service; then
     echo 'Failed to start passist.service.' >&2; exit 1
   fi

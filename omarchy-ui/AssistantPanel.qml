@@ -1,56 +1,41 @@
-pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls
 import Quickshell
-import Quickshell.Io
-import Quickshell.Hyprland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "components" as Components
+import "components"
+import "components/SlashModel.js" as SlashModel
 import "components/VoiceTurns.js" as VoiceTurns
 
-// Passist assistant window. A FloatingWindow (title "Passist") that Hyprland
-// moves/resizes between three layouts:
-//   0 = mini (420x240, message box hidden)
-//   1 = right-side vertical (420 x screen height)
-//   2 = half-screen (50% width x screen height)
+// Passist FloatingWindow ("Passist"): compact 420x240 panel with Ctrl+O layout cycle,
+// fuzzy /slash palette, inline permission banner, and Intelligence settings.
 FloatingWindow {
   id: root
+
   title: "Passist"
-  color: Commons.Color.popups.background
+  color: "transparent"
   visible: false
 
-  signal responseTicker(string text)
-
-  // ── State ──────────────────────────────────────────────────────────────
-
-  // The BarWidget that owns the single passist-client process. Every request
-  // (prompts, history, sessions, settings) goes through it.
   property var host: null
   property string clientState: "offline"
+  property var pendingPermission: null
 
-  // Layout
-  // What the UI actually draws. This lags the requested state until the
-  // window reaches its new size, so content never lays out in a stale window.
   property string viewMode: "chat"        // "chat" | "sessions" | "settings"
-
-  // Conversation
   property var pendingTurn: null
   property bool busy: false
-  property string streamStatus: "Thinking…"
+  property string streamStatus: "Thinking..."
   property string noticeText: ""
-
-  // Request / voice bookkeeping
-  property string activeRequestId: ""     // set only while a typed prompt is in flight
+  property string activeRequestId: ""
   property string activeVoiceEventId: ""
   property string activeVoiceSessionId: ""
   property string voicePendingText: ""
   property string deferredVoiceEventText: ""
   property string lastVoiceEventKey: ""
 
-  // Conversation data lives in ConversationStore; these keep the panel's names.
+  property string selectedSlashCmd: ""
+  property var slashState: ({ active: false, stage: 0, items: [], activeCommand: null, filter: "" })
+
   property alias layoutMode: geometry.layoutMode
   property alias shownMode: geometry.shownMode
   property alias sessionId: store.sessionId
@@ -62,87 +47,93 @@ FloatingWindow {
   property alias gatewaySettings: store.gatewaySettings
   property alias restartRequired: store.restartRequired
 
-  Components.ConversationStore {
-    id: store
-    panel: root
+  readonly property bool slashOpen: viewMode === "chat" && !!slashState.active
+  readonly property string voiceErrorText: {
+    if (!host) return ""
+    var vs = String(host.voiceStateName || "")
+    if (vs === "circuit_open" || vs === "unavailable") {
+      return String(host.voiceError || "Voice mode offline. Typed prompts run directly via text.")
+    }
+    return ""
+  }
+  readonly property string headerSubtitle: {
+    if (host && host.voiceStateName === "circuit_open") return "voice offline"
+    if (store.gatewaySettings && store.gatewaySettings.voiceModel) return String(store.gatewaySettings.voiceModel)
+    if (store.turns && store.turns.length > 0) return String(store.turns[store.turns.length - 1].route || "")
+    return ""
   }
 
-  Components.SessionController {
-    id: sessionControl
-    panel: root
-    conversationStore: store
-  }
-
-  // ── Geometry ───────────────────────────────────────────────────────────
-
-  Components.WindowLayout {
+  WindowLayout {
     id: geometry
     panel: root
     onCommitted: root.focusInputSoon()
   }
 
+  ConversationStore {
+    id: store
+    panel: root
+  }
+
+  SessionController {
+    id: sessionControl
+    panel: root
+    conversationStore: store
+  }
+
   implicitWidth: geometry.compactWidth
   implicitHeight: geometry.compactHeight
-  minimumSize: Qt.size(geometry.compactWidth, 220)
+  minimumSize: Qt.size(320, 180)
+  maximumSize: Qt.size(1600, 1400)
 
-  // Single entry point for layout changes.
   function setLayout(mode, view) {
-    if (view) viewMode = view
     geometry.request(mode)
+    if (view !== undefined) {
+      viewMode = view
+      refreshSlash("")
+      if (view === "sessions") store.refreshSessions()
+      if (view === "settings") {
+        store.loadSettings()
+        store.refreshProbe()
+      }
+    }
+    if (root.visible && geometry.layoutMode === geometry.shownMode) geometry.commit()
   }
 
-  onWidthChanged: geometry.checkSettled()
-  onHeightChanged: geometry.checkSettled()
-
-  function focusInputSoon() {
-    Qt.callLater(function() {
-      if (root.shownMode !== 0 && root.viewMode === "chat") composerBox.focusInput()
-      else panelRoot.forceActiveFocus()
-    })
-  }
-
-  // ── Panel lifecycle ────────────────────────────────────────────────────
+  function focusInputSoon() { focusTimer.restart() }
 
   function openPanel() {
-    geometry.reset()
-    viewMode = "chat"
-    noticeText = ""
-    visible = true
-    openTimer.restart()
+    if (!root.visible) {
+      root.visible = true
+      store.loadSettings()
+      store.refreshProbe()
+    }
     sessionControl.onOpen()
+    geometry.commit()
+    focusInputSoon()
   }
 
-  // Already open, but not where the user is looking (another workspace): bring it here.
   function summon() {
-    var workspace = Hyprland.focusedWorkspace
-    if (workspace)
-      Hyprland.dispatch('hl.dsp.window.move({ workspace = "' + workspace.name + '", window = "title:Passist" })')
-    focusTimer.restart()
+    if (!root.visible) { openPanel(); return }
+    root.requestActivate()
+    focusInputSoon()
   }
 
   function closePanel() {
-    cancelRequest(false)
-    visible = false
-    geometry.reset()
-    viewMode = "chat"
+    slashState = ({ active: false, stage: 0, items: [], activeCommand: null, filter: "" })
+    selectedSlashCmd = ""
+    root.visible = false
+    if (host && typeof host.panelClosed === "function") host.panelClosed()
   }
 
-  function cycleLayout() {
-    var next = (layoutMode + 1) % 3
-    setLayout(next, "chat")
-    focusInputSoon()
-  }
+  function cycleLayout() { setLayout((geometry.layoutMode + 1) % 3) }
+  function focusComposer() { viewMode = "chat"; focusInputSoon() }
 
-  function focusComposer() {
-    setLayout(layoutMode === 0 ? 1 : layoutMode, "chat")
-    focusInputSoon()
-  }
-
-  // Esc closes the whole window immediately when in chat, or returns to chat from other views.
   function handleEscape() {
-    if (viewMode !== "chat") {
+    if (slashOpen) {
+      if (slashState.stage === 2) stepBackSlash()
+      else promptBox.clear()
+    } else if (viewMode !== "chat") {
       viewMode = "chat"
-      store.refreshHistory()
       focusInputSoon()
     } else {
       closePanel()
@@ -152,102 +143,92 @@ FloatingWindow {
   function toggleView(name, loader) {
     if (viewMode === name) {
       viewMode = "chat"
-      store.refreshHistory()
+      focusInputSoon()
     } else {
-      setLayout(layoutMode, name)
-      loader()
+      if (layoutMode === 0) setLayout(1, name)
+      else {
+        viewMode = name
+        if (loader) loader()
+      }
     }
   }
 
-  function toggleHistory() { toggleView("sessions", store.refreshSessions) }
-  function toggleSettings() { toggleView("settings", store.loadSettings) }
+  function toggleHistory() { toggleView("sessions", function() { store.refreshSessions() }) }
+  function toggleSettings() {
+    toggleView("settings", function() {
+      store.loadSettings()
+      store.refreshProbe()
+    })
+  }
 
-  // ── Host / client ──────────────────────────────────────────────────────
-
-  // Sends one command to the client process through the bar widget. The
-  // callback receives (result, error); with no host it reports an error.
   function hostCall(cmd, callback) {
-    if (!host) {
-      if (callback) callback(null, "The assistant client is not available.")
-      return false
-    }
-    return host.clientCall(cmd, callback)
+    if (host && typeof host.clientCall === "function") host.clientCall(cmd, callback)
+    else if (callback) callback(null, "Client unavailable")
   }
 
-  // Connection state from the client: "queued" while a typed message waits for
-  // the voice session, "ready" once connected, "offline" if the client stopped.
   function clientStatus(state) {
-    clientState = String(state || "")
-    if (clientState === "queued") {
-      noticeText = "Connecting to the assistant. Your message will be sent when it is ready."
-    } else if (clientState === "ready") {
-      if (noticeText.indexOf("Connecting to the assistant") === 0
-          || noticeText.indexOf("The assistant is not reachable") === 0
-          || noticeText.indexOf("The assistant gateway is offline") === 0)
-        noticeText = ""
-      if (visible && activeSessionInitialized && viewMode === "chat") store.refreshHistory()
-    } else if (clientState === "offline" || clientState === "unavailable" || clientState === "disconnected") {
-      noticeText = "The assistant gateway is offline. Reconnecting…"
+    clientState = String(state || "offline")
+    if (clientState === "ready") {
+      if (!activeSessionInitialized) sessionControl.load()
+      else {
+        store.refreshHistory()
+        store.loadSettings()
+      }
     }
   }
 
-  // ── Sessions ───────────────────────────────────────────────────────────
+  function syncFromSettings(settings) {
+    if (host && settings && typeof host.syncSettingsSnapshot === "function") {
+      host.syncSettingsSnapshot(settings)
+    }
+    refreshSlash(promptBox.text)
+  }
 
   function resetConversation(keepDeferredVoice) { sessionControl.reset(keepDeferredVoice) }
 
   function newSession() {
-    resetConversation(false)
-    sessionId = "passist-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7)
+    if (busy) return
+    sessionId = "session-" + Date.now()
     activeSessionInitialized = true
     store.saveActiveSession()
-    noticeText = ""
-    // Keep the current size so Ctrl+N doesn't shrink and regrow the window;
-    // from mini, open the composer so you can type straight away.
-    setLayout(layoutMode === 0 ? 1 : layoutMode, "chat")
-    store.refreshHistory()
-    Qt.callLater(function() {
-      conversationView.scrollToLatest()
-      composerBox.focusInput()
-    })
+    resetConversation(false)
+    viewMode = "chat"
+    store.refreshSessions()
+    focusInputSoon()
   }
 
-  // keepLayout: stay at the current size (used when cycling conversations).
   function openSession(id, keepLayout) {
+    if (!id || id === sessionId) { viewMode = "chat"; return }
     resetConversation(false)
-    sessionId = String(id || "voice-default")
+    sessionId = id
     activeSessionInitialized = true
     store.saveActiveSession()
-    noticeText = ""
-    if (keepLayout) setLayout(layoutMode, "chat")
-    else setLayout(0, "chat")
     store.refreshHistory()
-    Qt.callLater(function() { conversationView.prepareForNewTurn() })
+    viewMode = "chat"
+    focusInputSoon()
   }
 
-  // ── Voice / streaming events ───────────────────────────────────────────
-
-  function applyPatch(patch) {
-    for (var key in patch) root[key] = patch[key]
-  }
+  function applyPatch(patch) { for (const key in patch) root[key] = patch[key] }
 
   function voiceState() {
     return {
-      sessionId: sessionId, activeEventId: activeVoiceEventId,
-      pending: pendingTurn, pendingText: voicePendingText
+      sessionId: sessionId,
+      activeEventId: activeVoiceEventId,
+      pending: pendingTurn,
+      pendingText: voicePendingText
     }
   }
 
-  // Events come from the client as {id, status, session_id, ...}. The reducer
-  // lives in components/VoiceTurns.js (unit-tested); this only applies its result.
   function consumeVoiceEvent(raw) {
+    var rawStr = typeof raw === "string" ? raw : JSON.stringify(raw || ({}))
     if (!activeSessionInitialized) {
-      deferredVoiceEventText = String(raw || "")
+      deferredVoiceEventText = rawStr
       return
     }
-    var event = VoiceTurns.parseEvent(raw)
+    var event = VoiceTurns.parseEvent(rawStr)
     if (!event) return
     if (event.status === "transcribed" && event.session_id !== sessionId) {
-      deferredVoiceEventText = String(raw || "")
+      deferredVoiceEventText = rawStr
       return
     }
     var key = VoiceTurns.eventKey(event)
@@ -270,222 +251,249 @@ FloatingWindow {
     var step = VoiceTurns.advance(voiceState(), event)
     if (!step) return
     applyPatch(step.patch)
-    if (step.ticker) responseTicker(step.ticker)
-    if (step.scroll && visible) conversationView.prepareForNewTurn()
+    if (step.scroll && visible) convoView.scrollToBottom()
   }
 
-  // ── Prompts ────────────────────────────────────────────────────────────
+  function refreshSlash(text) {
+    var clean = String(text || "")
+    if (clean.replace(/^\s+/, "").charAt(0) !== "/") selectedSlashCmd = ""
+    slashState = SlashModel.querySlash(clean, selectedSlashCmd, store.gatewaySettings, store.envProbe)
+  }
 
-  function sendPrompt(raw) {
-    var value = String(raw || "").trim()
-    if (!value || busy) return
+  function stepBackSlash() {
+    selectedSlashCmd = ""
+    promptBox.setTextAndFocus("/")
+    refreshSlash("/")
+  }
 
-    composerBox.clear()
-    viewMode = "chat"
-    noticeText = ""
-    busy = true
-    activeRequestId = "passist-" + Date.now().toString(36)
-    pendingTurn = ({ user: value, assistant: "" })
-    streamStatus = "Thinking…"
-    conversationView.prepareForNewTurn()
+  function handleSlashCommandSelected(cmd) {
+    if (!cmd) return
+    if (cmd.options && cmd.options.length > 0) {
+      selectedSlashCmd = cmd.id
+      promptBox.setTextAndFocus("/" + cmd.id + " ")
+      refreshSlash("/" + cmd.id + " ")
+      return
+    }
+    selectedSlashCmd = ""
+    promptBox.clear()
+    refreshSlash("")
+    if (cmd.id === "new") newSession()
+    else if (cmd.id === "history") toggleHistory()
+    else if (cmd.id === "settings") toggleSettings()
+    else if (cmd.id === "doctor") runDoctorInline()
+    else if (cmd.id === "restart") store.applyAndRestart({})
+    else if (cmd.id === "clear") {
+      turns = []
+      pendingTurn = null
+      noticeText = ""
+    }
+  }
 
-    // The client answers through the same event stream spoken turns use
-    // (consumeVoiceEvent); this callback only handles a message it could not take.
-    var requestId = activeRequestId
-    hostCall({ cmd: "send_prompt", text: value, session_id: sessionId }, function(result, error) {
-      if (error.length === 0 || root.activeRequestId !== requestId) return
-      root.busy = false
-      root.pendingTurn = null
-      root.streamStatus = ""
-      root.activeRequestId = ""
-      root.activeVoiceEventId = ""
-      root.activeVoiceSessionId = ""
-      root.voicePendingText = ""
-      root.noticeText = error
+  function handleSlashOptionSelected(cmd, opt) {
+    selectedSlashCmd = ""
+    promptBox.clear()
+    refreshSlash("")
+    var action = cmd ? SlashModel.buildOptionPatch(cmd.id, opt) : null
+    if (!action) return
+    if (action.apply) {
+      store.applyAndRestart(action.changes)
+    } else if (action.hudEnabled !== undefined) {
+      if (host && typeof host.setVoiceHudEnabled === "function") host.setVoiceHudEnabled(action.hudEnabled)
+      hostCall({ cmd: "set_settings", voiceHud: action.hudEnabled }, function() { store.loadSettings() })
+    }
+  }
+
+  function runDoctorInline() {
+    hostCall({ cmd: "probe" }, function(probe, err) {
+      if (err) {
+        noticeText = err
+        return
+      }
+      store.envProbe = probe || ({})
+      turns = turns.concat([{
+        id: "doctor-" + Date.now(),
+        user: "/doctor",
+        assistant: SlashModel.formatDoctorMarkdown(probe),
+        route: "doctor",
+        model: "",
+        tool_calls: []
+      }])
+      convoView.scrollToBottom()
     })
   }
 
-  // showNotice=false is used when closing/switching: that only cancels a prompt
-  // typed here, a spoken turn keeps running. The stop button cancels either.
-  function cancelRequest(showNotice) {
-    var explicit = showNotice !== false
-    if (activeRequestId.length === 0 && !(explicit && busy)) return
+  function sendPrompt(raw) {
+    var clean = String(raw || "").trim()
+    if (!clean || busy) return
+    if (clean.charAt(0) === "/") {
+      refreshSlash(clean)
+      if (slashState.active && slashState.items.length > 0) {
+        if (slashState.stage === 1) handleSlashCommandSelected(slashState.items[0])
+        else handleSlashOptionSelected(slashState.activeCommand, slashState.items[0])
+      }
+      return
+    }
+    var reqId = "req-" + Date.now()
+    activeRequestId = reqId
+    busy = true
+    noticeText = ""
+    streamStatus = "Thinking..."
+    pendingTurn = { id: reqId, user: clean, assistant: "", tool_calls: [], route: "", model: "" }
+    promptBox.clear()
+    hostCall({ cmd: "send_prompt", id: reqId, session_id: sessionId, text: clean }, function(res, err) {
+      if (activeRequestId !== reqId) return
+      if (err && err.length > 0) {
+        busy = false
+        pendingTurn = null
+        activeRequestId = ""
+        noticeText = err
+      } else if (res && res.reply) {
+        busy = false
+        pendingTurn = null
+        activeRequestId = ""
+        store.refreshHistory()
+      }
+    })
+  }
 
-    hostCall({ cmd: "cancel" })
-    activeRequestId = ""
+  function cancelRequest(showNotice) {
+    if (activeRequestId.length > 0 || busy || activeVoiceEventId.length > 0) {
+      hostCall({ cmd: "cancel", id: activeRequestId, session_id: sessionId })
+    }
     busy = false
     pendingTurn = null
-    streamStatus = ""
+    activeRequestId = ""
     activeVoiceEventId = ""
     activeVoiceSessionId = ""
     voicePendingText = ""
-    if (explicit) noticeText = "Response cancelled."
-  }
-
-  function copyLastResponse() {
-    for (var i = turns.length - 1; i >= 0; i--) {
-      var text = String((turns[i] || {}).assistant || "")
-      if (text.length > 0) {
-        Quickshell.clipboardText = text
-        noticeText = "Copied last response."
-        noticeTimer.restart()
-        return
-      }
-    }
-  }
-
-  // ── Helpers (persistence, timers) ──────────────────────────────────────
-
-  // Once the window exists, put it at its mini position and focus it.
-  Timer {
-    id: openTimer
-    interval: 100
-    onTriggered: {
-      if (!root.visible) return
-      geometry.applyGeometry()
-      focusTimer.restart()
-      Qt.callLater(function() { conversationView.prepareForNewTurn() })
-    }
+    streamStatus = ""
+    if (showNotice) noticeText = "Cancelled."
   }
 
   Timer {
     id: focusTimer
-    interval: 140
+    interval: 40
     onTriggered: {
-      if (!root.visible) return
-      Hyprland.dispatch('hl.dsp.focus({ window = "title:Passist" })')
-      panelRoot.forceActiveFocus()
+      if (root.visible && root.viewMode === "chat") promptBox.focusInput()
     }
   }
 
-  Timer {
-    id: noticeTimer
-    interval: 1800
-    onTriggered: {
-      if (root.noticeText === "Copied last response.") root.noticeText = ""
-    }
-  }
-
-  // Keeps the visible page fresh.
-  Timer {
-    interval: 5000
-    repeat: true
-    running: root.visible
-    onTriggered: {
-      if (root.viewMode === "sessions") store.refreshSessions()
-      else store.refreshHistory()
-    }
-  }
-
-  // ── UI ─────────────────────────────────────────────────────────────────
+  Shortcut { sequences: ["Ctrl+O"]; onActivated: root.cycleLayout() }
+  Shortcut { sequences: ["Ctrl+L"]; onActivated: root.focusComposer() }
+  Shortcut { sequences: ["Escape"]; onActivated: root.handleEscape() }
 
   Rectangle {
+    id: frame
     anchors.fill: parent
-    radius: 16
+    radius: Style.cornerRadius > 0 ? Style.cornerRadius : 12
     color: Commons.Color.popups.background
     border.width: 1
-    border.color: Commons.Color.popups.border
-
-    // Window-wide shortcuts: they work whichever child has focus.
-    Shortcut { sequence: "Ctrl+O"; onActivated: root.cycleLayout() }
-    Shortcut { sequence: "Ctrl+N"; onActivated: root.newSession() }
-    Shortcut { sequence: "Ctrl+L"; onActivated: root.focusComposer() }
-    Shortcut { sequence: "Ctrl+H"; onActivated: root.toggleHistory() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: root.toggleSettings() }
-    Shortcut { sequence: "Ctrl+]"; onActivated: store.cycleSession(1) }
-    Shortcut { sequence: "Ctrl+["; onActivated: store.cycleSession(-1) }
-    Shortcut { sequence: "Ctrl+."; onActivated: root.cancelRequest(true) }
-    Shortcut { sequence: "Ctrl+Shift+C"; onActivated: root.copyLastResponse() }
-    Shortcut { sequence: "Ctrl+End"; onActivated: conversationView.scrollToLatest() }
-    Shortcut { sequence: "Ctrl+W"; onActivated: root.closePanel() }
+    border.color: Util.alpha(Commons.Color.popups.text, 0.16)
 
     ColumnLayout {
-      id: panelRoot
       anchors.fill: parent
-      anchors.margins: Style.space(9)
-      spacing: root.shownMode === 0 ? 0 : Style.space(6)
-      focus: true
+      anchors.margins: Style.space(10)
+      spacing: Style.space(8)
 
-      Keys.onPressed: function(event) {
-        if (event.key === Qt.Key_Escape) {
-          root.handleEscape()
-          event.accepted = true
-        }
-      }
-
-      // Header (hidden in mini mode)
-      Components.PanelHeader {
-        visible: root.shownMode !== 0
+      PanelHeader {
         Layout.fillWidth: true
-        Layout.preferredHeight: visible ? Style.space(31) : 0
         viewMode: root.viewMode
         busy: root.busy
+        subtitle: root.headerSubtitle
         onNewConversation: root.newSession()
         onHistoryToggled: root.toggleHistory()
         onSettingsToggled: root.toggleSettings()
         onCloseRequested: root.closePanel()
       }
 
-      // Pages: exactly one is visible.
+      Text {
+        visible: root.noticeText.length > 0
+        Layout.fillWidth: true
+        text: root.noticeText
+        color: Commons.Color.urgent
+        font.family: Style.font.family
+        font.pixelSize: 11
+        wrapMode: Text.Wrap
+      }
+
       Item {
         Layout.fillWidth: true
         Layout.fillHeight: true
 
-        Components.ConversationView {
-          id: conversationView
+        ConversationView {
+          id: convoView
           anchors.fill: parent
           visible: root.viewMode === "chat"
           items: root.turns
           pendingTurn: root.pendingTurn
           busy: root.busy
           statusText: root.streamStatus
+          voiceError: root.voiceErrorText
         }
 
-        Components.HistoryView {
+        HistoryView {
           anchors.fill: parent
           visible: root.viewMode === "sessions"
           items: root.sessions
-          onConversationSelected: function(id) { root.openSession(id, false) }
+          activeSessionId: root.sessionId
+          onConversationSelected: function(sid) { root.openSession(sid, false) }
+          onSearchChanged: function(q) { store.refreshSessions(q) }
         }
 
-        Components.SettingsView {
+        SettingsView {
           anchors.fill: parent
           visible: root.viewMode === "settings"
           settings: root.gatewaySettings
-          restartRequired: root.restartRequired
-          onAgentSelected: function(value) { store.saveSetting("agent", value) }
-          onProviderSelected: function(value) { store.saveSetting("provider", value) }
+          envProbe: store.envProbe
+          applying: store.applyPending
+          statusNote: store.settingsNote
+          onApplyRequested: function(changes) { store.applyAndRestart(changes) }
+        }
+
+        SlashPalette {
+          id: slashPopup
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          open: root.slashOpen
+          stage: root.slashState.stage || 1
+          activeCommand: root.slashState.activeCommand || null
+          items: root.slashState.items || []
+          onCommandSelected: function(cmd) { root.handleSlashCommandSelected(cmd) }
+          onOptionSelected: function(cmd, opt) { root.handleSlashOptionSelected(cmd, opt) }
+          onStepBack: root.stepBackSlash()
+          onCloseRequested: {
+            root.selectedSlashCmd = ""
+            promptBox.clear()
+            root.refreshSlash("")
+          }
         }
       }
 
-      // Notice line
-      Text {
+      PermissionBanner {
         Layout.fillWidth: true
-        visible: root.noticeText.length > 0
-        text: root.noticeText
-        color: Commons.Color.urgent
-        font.family: Style.font.family
-        font.pixelSize: 11
-        wrapMode: Text.Wrap
-        maximumLineCount: 2
-        elide: Text.ElideRight
+        permission: root.pendingPermission
+        onResponded: function(decision) {
+          if (root.host && typeof root.host.respondPermission === "function") {
+            root.host.respondPermission(decision)
+          }
+        }
       }
 
-      // Message box (only for long bar chat and half page expanded chat)
-      Components.PromptBox {
-        id: composerBox
-        visible: root.shownMode !== 0 && root.viewMode === "chat"
+      PromptBox {
+        id: promptBox
+        visible: root.viewMode === "chat"
         Layout.fillWidth: true
-        Layout.preferredHeight: visible ? implicitHeight : 0
-        Layout.minimumHeight: visible ? implicitHeight : 0
+        compact: root.layoutMode === 0
         busy: root.busy
-        onSendRequested: function(value) { root.sendPrompt(value) }
+        slashOpen: root.slashOpen
+        slashKeyHandler: function(ev) { return slashPopup.handleKey(ev) }
+        sendIconSource: Qt.resolvedUrl("../assets/icons/send.svg")
+        stopIconSource: Qt.resolvedUrl("../assets/icons/close.svg")
+        onTextEdited: function(val) { root.refreshSlash(val) }
+        onSubmitted: function(val) { root.sendPrompt(val) }
         onCancelRequested: root.cancelRequest(true)
-        onDismissRequested: root.handleEscape()
-        onWidthToggleRequested: root.cycleLayout()
       }
     }
   }
-
-  Component.onCompleted: sessionControl.load()
 }

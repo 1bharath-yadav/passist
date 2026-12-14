@@ -1,83 +1,54 @@
 # Passist architecture
 
-Passist is a thin local integration around the `qwen-audio-agent` Node.js gateway. The gateway binds to `127.0.0.1:3101`; it is not exposed on the network.
+Passist layers local AI routing, PipeWire full-duplex audio, session/permission reliability,
+and an Omarchy UI cleanly around the unmodified `vendor/qwen-audio-agent` submodule.
 
 ## Components
 
-```mermaid
-flowchart LR
-  Hotkey[Hyprland hotkey] --> Ctl[passist-ctl]
-  Bar[Quickshell BarWidget] --> Client[passist-client.mjs]
-  Panel[AssistantPanel.qml] --> Client
-  Ctl --> Bar
-  Client <-->|Gateway Client Protocol v6| Gateway[qwen-audio-agent gateway :3101]
-  Gateway <-->|Gemini Live WebSocket| Gemini[Google Live]
-  Gateway <-->|ACP stdio JSON-RPC| OpenCode[OpenCode]
-  Client -->|client tools: shell, read_file, write_file, screenshot| Local[bash, grim, agent-desktop, glint-cli]
-  Client --> Sessions[Local session store]
-```
+### Gateway (`extension/`)
 
-### Gateway
+- `extension/server.mjs`: Passist gateway entrypoint (`127.0.0.1:3101`). Defaults
+  `QWEN_AUDIO_ALLOW_UNCONFIGURED=1`, supplies an in-memory `'ollama'` placeholder key
+  when `AGENT_PROTOCOL=llm` points to loopback, and supervises ACP backend exits
+  with bounded restarts so a coding agent crash never brings down the voice gateway.
+- `extension/bootstrap.mjs` + `extension/register.mjs`: Registers Passist's extension
+  surfaces (turn persistence, client tools, live activity feed, `passist.voice.reset`),
+  wraps realtime providers with English error normalization and a 3-strike circuit
+  breaker, and isolates ACP backend tasks by `${ownerId}::${sessionId}`.
 
-`vendor/qwen-audio-agent/` is the upstream gateway submodule. It owns the realtime WebSocket protocol, audio transport, backend agent lifecycle, task events, and gateway health/settings APIs. Passist starts it with:
+### Local S2S bridge (`src/s2s/`)
 
-```bash
-node --import ./extension/register.mjs vendor/qwen-audio-agent/server/src/index.mjs
-```
+- `src/s2s/server.mjs` + `src/s2s/index.mjs`: Standalone loopback WebSocket server
+  (`ws://127.0.0.1:8765/v1/realtime`, managed via `passist-s2s.service`) implementing
+  QAA's OpenAI GA `/v1/realtime` wire contract (`session.created`, `conversation.item.added`,
+  `response.output_text.*`, 24 kHz `response.output_audio.delta`, flat `tools`, and
+  `response.metadata.qwen_audio_request_id` preservation).
+- Pipeline: `vad.mjs` -> `stt.mjs` (`whisper-server` / `whisper-cli` / Ollama audio)
+  -> `protocol.mjs` (streaming Ollama `/v1/chat/completions`) -> `chunker.mjs` ->
+  `tts.mjs` (`ptts` or HTTP `/v1/audio/speech`).
 
-The extension registration layer adds Passist-specific session persistence, turn aggregation, settings, live-feed broadcasting, and schema/import support without modifying the vendor source.
+### Client, audio, and UI bridge (`client/`, `src/frontend/`, `src/session/`, `src/tools/`)
 
-### Client and UI bridge
-
-`client/passist-client.mjs` is the single process started by `BarWidget.qml`. It owns one gateway connection, optional PortAudio input/output, voice state, typed prompts, and panel requests. It emits JSON-lines events to QML and accepts JSON-lines commands from QML.
-
-`client/bridge.mjs` translates microphone, text, interrupt, mute, playback, and gateway events. `client/ui-adapter.mjs` provides session, history, prompt, cancellation, and settings operations over the same connection.
-
-The single client is important: typed panel requests and spoken turns share the same gateway session and cannot steal each other's microphone lifecycle.
-
-### Session and turn persistence
-
-`extension/session-store.mjs` stores session metadata and completed turns under the Passist state directory. `extension/turn-aggregator.mjs` groups transcribed, streaming, tool, completion, failure, and cancellation events into one durable turn. `extension/live-feed.mjs` exposes the current event to the bar and panel and keeps `live-transcript.json` as a recovery fallback.
-
-Session IDs are validated before being used as filesystem paths. Writes are atomic and session-scoped.
-
-### Backend and tools
-
-- **Realtime model:** Gemini Live through the gateway's Google Live provider.
-- **Agent backend:** OpenCode through ACP over stdio JSON-RPC.
-- **Local tools:** `read_file`, `write_file`, `shell` and `screenshot` are gateway client tools declared by the client (no MCP server). Glint is driven as `glint-cli` through `shell` and stays a separate process.
-- **Frontend memory:** local Markdown documents (`USER.md` and `MEMORY.md`) managed by the gateway.
-
-## Request flows
-
-### Voice
-
-1. Super+H invokes `passist-ctl toggle-voice`.
-2. Quickshell calls the bar's `toggleVoice` IPC method.
-3. The client enables capture and sends audio frames over Gateway Client Protocol v6.
-4. Gateway events are mapped to QML voice events and persisted by the turn aggregator.
-5. Audio output is played through the existing PortAudio/PTTS path; interruptions clear queued playback.
-
-### Typed prompt
-
-1. The panel sends `send_prompt` to the existing client process.
-2. The UI adapter forwards text through the same gateway connection.
-3. Streaming text and tool events update the pending panel turn and bar ticker.
-4. Completion is persisted once and the panel reconciles against session history.
-
-### OSTT agent dispatch
-
-`bin/passist-dispatch.sh` sends the recognized transcript to the bar through `omarchy-shell passist ask`. This preserves the existing hotkey contract without calling the removed Rust HTTP API.
-
-## HTTP endpoints used by Passist
-
-The gateway's primary health endpoint is `GET /api/health`. The realtime client uses `GET /api/realtime` over WebSocket. The remaining gateway routes are owned by the vendor protocol and should be treated as implementation details; Passist extensions access them through the gateway SDK and extension hooks.
+- `client/passist-client.mjs`: Single persistent Gateway Client Protocol connection
+  per bar widget. Starts muted (`inputEnabled: false, outputEnabled: false` on
+  `--start-muted`), keeps active session continuity across view switches without
+  `takeover: true` thrashing, falls back directly to `task.create` or Ollama chat
+  when the voice websocket is offline or circuit-open, and drives PipeWire audio.
+- `src/frontend/audio-pipewire.mjs` + `src/frontend/pipewire-audio.py`: Persistent
+  PipeWire capture/playback with WebRTC AEC monitor suppression, `AudioDucker` media
+  ducking, barge-in detection, and bounded worker auto-restart (`5` restarts / `30s`).
+- `src/session/turn-aggregator.mjs` + `src/session/session-store.mjs`: Aggregates
+  gateway events strictly by bound `turnId`, fails open turns on untagged disconnects
+  rather than losing empty turns, and persists each completed turn once.
+- `src/tools/risk.mjs` + `src/tools/policy.mjs` + `src/tools/toolbox.mjs`: Enforces
+  `ask | ask-higher-risk | yolo` across both client tools (`read_file`, `write_file`,
+  `shell`, `screenshot`) and QAA backend permission prompts.
 
 ## Operational invariants
 
-- Bind loopback only unless a separate security design explicitly changes this.
-- Keep provider credentials in `~/.config/qwaudio/config.env` or provider-owned stores; never in QML preferences.
-- Do not add permission-bypass flags to OpenCode or other agents.
-- Keep the vendor submodule untouched; add behavior in `extension/`.
-- Keep one client process per bar widget and guard asynchronous UI updates by request/session identity.
-- Edit `omarchy-ui/`, then deploy with `omarchy-ui/sync.sh`; never edit the deployed plugin directly.
+1. `vendor/qwen-audio-agent` stays byte-for-byte unmodified (`git diff --exit-code`).
+2. `127.0.0.1:3101` (gateway) and `127.0.0.1:8765` (S2S) bind strictly to loopback.
+3. `~/.config/qwaudio/config.env` is updated atomically with mode `0600`, stripping stale
+   model/URL/voice overrides when switching providers.
+4. `~/.local/state/passist/active-session.json` tracks active session state without
+   requiring a separate `live-transcript.json` mirror, and `events.trace` rotates at `2 MB`.

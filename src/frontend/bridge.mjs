@@ -1,29 +1,91 @@
 // Pure client logic: Gateway events <-> speaker/mic gating <-> JSON-line output.
-// No sockets or devices here, so it is unit-testable with fakes.
+// Separates Gateway WebSocket state, upstream realtime voice state, audio worker
+// readiness, and mic mute state instead of conflating them onto one channel.
 import { GatewayClientProtocolEvent } from '../../vendor/qwen-audio-agent/shared/protocol/gateway-client-protocol.mjs'
 import { GatewayClientEvent, GatewayServerEvent } from '../../vendor/qwen-audio-agent/shared/protocol/realtime-events.mjs'
 
 const OUTPUT_RATE = 24000
+const DEFAULT_LINGER_MS = 90_000
 
 /**
  * @param {object} io
- * @param {(event: object) => boolean} io.send        send a client event to the Gateway
+ * @param {(event: object) => boolean} io.send
  * @param {(request: string, payload?: object) => Promise<object>} io.request
- * @param {(line: object) => void} io.emit            one JSON line for the UI
- * @param {object} io.playback                        tui createPlayback() instance
- * @param {(enabled: boolean) => void} io.setCapture  mic device on/off
- * @param {'half'|'full'} [io.duplex]                 half: mic off while speaking (no echo)
- * @param {boolean} [io.startMuted]                   keep the mic closed until the user unmutes (an explicit opt-in to listening)
+ * @param {(line: object) => void} io.emit
+ * @param {object} io.playback
+ * @param {(enabled: boolean) => void} io.setCapture
+ * @param {'half'|'full'} [io.duplex]
+ * @param {boolean} [io.startMuted]
+ * @param {() => void} [io.onVoiceRetry]
+ * @param {number} [io.lingerMs]
  */
-export function createBridge({ send, request, emit, playback, setCapture, duplex = 'half', startMuted = false }) {
+export function createBridge({
+  send,
+  request,
+  emit,
+  playback,
+  setCapture,
+  duplex = 'half',
+  startMuted = false,
+  onVoiceRetry,
+  lingerMs = DEFAULT_LINGER_MS,
+}) {
   let muted = startMuted
+  let outputMuted = startMuted
   let captureEnabled = false
   let voiceReady = false
-  const queued = [] // user text sent before the voice session is ready is held, not lost
+  let gatewayConnected = false
+  let voiceState = 'idle'
+  let voiceError = ''
+  let pttActive = false
+  let lingerTimer = null
+  const queued = []
   const MAX_QUEUED = 20
-  const flush = () => { while (voiceReady && queued.length) send(queued.shift()) }
   const half = duplex !== 'full'
-  const discarded = new Set() // responses whose audio is being dropped while voice is off
+  const discarded = new Set()
+
+  const clearLinger = () => {
+    if (lingerTimer) {
+      clearTimeout(lingerTimer)
+      lingerTimer = null
+    }
+  }
+
+  const scheduleLinger = () => {
+    clearLinger()
+    if (!lingerMs || lingerMs <= 0 || !GatewayClientEvent.UNMUTE) return
+    lingerTimer = setTimeout(() => {
+      lingerTimer = null
+      if (muted && gatewayConnected && voiceReady) {
+        send({ type: GatewayClientEvent.MUTE })
+        outputMuted = true
+        voiceReady = false
+        voiceState = 'idle'
+        emitVoiceStatus()
+      }
+    }, lingerMs)
+    lingerTimer.unref?.()
+  }
+
+  const flush = () => {
+    while ((voiceReady || (gatewayConnected && !isVoiceBlocked())) && queued.length) {
+      if (send(queued.shift()) === false) break
+    }
+  }
+
+  const isVoiceBlocked = () => voiceState === 'unavailable' || voiceState === 'circuit_open'
+
+  const emitVoiceStatus = () => {
+    emit({
+      kind: 'voice_status',
+      gatewayConnected,
+      voiceReady,
+      voiceState,
+      voiceError,
+      muted,
+      pttActive,
+    })
+  }
 
   const capture = enabled => {
     const next = enabled && !muted
@@ -32,49 +94,94 @@ export function createBridge({ send, request, emit, playback, setCapture, duplex
     setCapture(next)
   }
 
-  // Voice off drops the audio but not the words. The gateway holds a response's transcript until
-  // playback starts and throws it away on a cancel, so a cancel here left typed turns with an empty
-  // answer. Instead report a silent playback: started on the first dropped chunk, ended on audio.done.
+  // Voice off drops audio while preserving transcript receipts so QAA does not
+  // withhold text responses while muted.
   const discard = responseId => {
     if (discarded.has(responseId)) return
     discarded.add(responseId)
     send({ type: GatewayClientEvent.PLAYBACK_STARTED, responseId })
   }
 
-  /** Voice off means silent: stop the mic, the speaker and the response in progress. Tasks keep running. */
-  const setVoice = off => {
+  const setVoice = (off, { interrupt = true, silenceOutput = true } = {}) => {
     muted = off
     if (off) {
+      clearLinger()
       captureEnabled = false
       setCapture(false)
-      playback.clear('voice_off')
-      send({ type: GatewayClientEvent.INTERRUPT })
+      if (silenceOutput) outputMuted = true
+      if (interrupt) {
+        playback.clear('voice_off')
+        send({ type: GatewayClientEvent.INTERRUPT })
+      }
       send({ type: GatewayClientEvent.INPUT_MUTE })
+      emit({ kind: 'status', state: 'muted', silenceOutput })
+      scheduleLinger()
     } else {
+      clearLinger()
+      outputMuted = false
       discarded.clear()
+      if (isVoiceBlocked()) onVoiceRetry?.()
+      if (!voiceReady && gatewayConnected && GatewayClientEvent.UNMUTE) {
+        voiceState = 'connecting'
+        send({ type: GatewayClientEvent.UNMUTE })
+      }
       send({ type: GatewayClientEvent.INPUT_UNMUTE })
-      capture(true)
+      if (voiceReady) capture(true)
+      emit({ kind: 'status', state: 'unmuted' })
     }
-    emit({ kind: 'status', state: off ? 'muted' : 'unmuted' })
+    emitVoiceStatus()
   }
 
   return {
+    isVoiceReady: () => voiceReady,
+    isGatewayConnected: () => gatewayConnected,
+    isVoiceBlocked,
+    isMuted: () => muted,
+    state: () => ({ gatewayConnected, voiceReady, voiceState, voiceError, muted, pttActive }),
+
     onEvent(event) {
       switch (event.type) {
         case GatewayServerEvent.VOICE_READY:
           voiceReady = true
+          voiceState = 'ready'
+          voiceError = ''
           flush()
           capture(true)
+          emitVoiceStatus()
           break
+        case GatewayServerEvent.VOICE_CONNECTION: {
+          const rawState = String(event.state || '').toLowerCase()
+          const msg = String(event.message || '').trim()
+          if (rawState === 'unavailable' || rawState === 'failed') {
+            voiceReady = false
+            voiceError = msg
+            voiceState = /circuit open|api key|update your credentials/i.test(msg) ? 'circuit_open' : 'unavailable'
+            capture(false)
+            if (!muted || !outputMuted) {
+              muted = true
+              outputMuted = true
+              emit({ kind: 'status', state: 'muted', reason: msg || 'Voice unavailable' })
+            }
+          } else if (rawState === 'connecting' || rawState === 'connected') {
+            voiceState = rawState
+            voiceError = ''
+          } else if (rawState === 'disconnected') {
+            voiceReady = false
+            voiceState = 'idle'
+            capture(false)
+          }
+          emitVoiceStatus()
+          break
+        }
         case GatewayServerEvent.PLAYBACK_CLEAR:
           playback.clear(event.reason || '')
           if (half) capture(true)
           break
         case GatewayServerEvent.AUDIO_DELTA:
-          if (muted) { discard(event.responseId); return } // voice off = silent
+          if (outputMuted) { discard(event.responseId); return }
           if (half) capture(false)
           playback.write(event.audio, Number(event.sampleRate) || OUTPUT_RATE, event.responseId)
-          return // audio is never forwarded to the UI
+          return
         case GatewayServerEvent.AUDIO_DONE:
           if (discarded.delete(event.responseId)) send({ type: GatewayClientEvent.PLAYBACK_ENDED, responseId: event.responseId })
           else playback.done(event.responseId)
@@ -94,26 +201,60 @@ export function createBridge({ send, request, emit, playback, setCapture, duplex
     },
 
     status(state, detail = {}) {
-      if (state !== 'ready' && state !== 'connected') { voiceReady = false; capture(false) }
+      gatewayConnected = state === 'ready' || state === 'connected'
+      if (state !== 'ready') {
+        voiceReady = false
+        capture(false)
+      }
+      if (state === 'connecting') {
+        voiceState = 'idle'
+        voiceError = ''
+      }
+      if (['unavailable', 'disconnected', 'failed'].includes(state)) {
+        gatewayConnected = false
+        voiceReady = false
+        voiceState = 'idle'
+        if (state === 'disconnected') voiceError = ''
+        clearLinger()
+        emit({ kind: 'status', state: 'offline', ...detail })
+        emitVoiceStatus()
+        return
+      }
+      if (gatewayConnected && !isVoiceBlocked()) flush()
       emit({ kind: 'status', state, ...detail })
+      emitVoiceStatus()
     },
 
-    /** One UI command (parsed JSON line). Returns false for unknown commands. */
     async command(cmd) {
       switch (cmd?.cmd) {
         case 'text': {
           const text = String(cmd.text || '').trim()
           if (!text) return true
           const event = { type: GatewayClientEvent.INPUT_MESSAGE, parts: [{ type: 'text', text }] }
-          if (voiceReady) return send(event)
+          if (voiceReady || (gatewayConnected && !isVoiceBlocked())) return send(event)
+          if (gatewayConnected && isVoiceBlocked()) return false
           if (queued.length >= MAX_QUEUED) queued.shift()
           queued.push(event)
           emit({ kind: 'status', state: 'queued', pending: queued.length })
           return true
         }
         case 'mute':
+          pttActive = false
           setVoice(cmd.on === 'toggle' ? !muted : cmd.on !== false)
           return true
+        case 'ptt': {
+          const active = cmd.active === 'toggle' ? !pttActive : cmd.active !== false
+          if (active) {
+            pttActive = true
+            if (muted) setVoice(false)
+            else emitVoiceStatus()
+          } else {
+            pttActive = false
+            setVoice(true, { interrupt: false, silenceOutput: false })
+          }
+          emit({ kind: 'status', state: 'ptt', active: pttActive })
+          return true
+        }
         case 'interrupt':
           playback.clear('user_interruption')
           return send({ type: GatewayClientEvent.INTERRUPT })
@@ -131,6 +272,10 @@ export function createBridge({ send, request, emit, playback, setCapture, duplex
         default:
           return false
       }
+    },
+
+    dispose() {
+      clearLinger()
     },
   }
 }

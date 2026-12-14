@@ -8,111 +8,131 @@ Item {
   id: root
 
   property var items: []
+  property string activeSessionId: ""
   property color foreground: Commons.Color.popups.text
+
   signal conversationSelected(string sessionId)
+  signal searchChanged(string query)
 
-  anchors.fill: parent
-  clip: true
+  Timer {
+    id: searchDebounce
+    interval: 160
+    onTriggered: root.searchChanged(searchField.text)
+  }
 
-  ListView {
-    id: sessionsList
-    anchors.fill: parent
-    spacing: Style.space(7)
-    model: root.items
+  Rectangle {
+    id: searchBox
+    anchors.top: parent.top
+    anchors.left: parent.left
+    anchors.right: parent.right
+    height: Style.space(32)
+    radius: Style.cornerRadius > 0 ? Math.min(Style.cornerRadius, 8) : 8
+    color: Util.alpha(root.foreground, 0.05)
+    border.width: 1
+    border.color: searchField.activeFocus ? Commons.Color.accent : Util.alpha(root.foreground, 0.12)
+
+    TextInput {
+      id: searchField
+      anchors.fill: parent
+      anchors.leftMargin: Style.space(8)
+      anchors.rightMargin: Style.space(8)
+      verticalAlignment: TextInput.AlignVCenter
+      color: root.foreground
+      font.family: Style.font.family
+      font.pixelSize: 12
+      selectByMouse: true
+      onTextChanged: searchDebounce.restart()
+
+      Text {
+        anchors.fill: parent
+        verticalAlignment: Text.AlignVCenter
+        text: "Search conversations..."
+        color: Util.alpha(root.foreground, 0.44)
+        font.family: Style.font.family
+        font.pixelSize: 12
+        visible: searchField.text.length === 0
+      }
+    }
+  }
+
+  Flickable {
+    anchors.top: searchBox.bottom
+    anchors.topMargin: Style.space(8)
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: parent.bottom
+    contentWidth: width
+    contentHeight: rowsCol.implicitHeight
     clip: true
     boundsBehavior: Flickable.StopAtBounds
 
-    delegate: Rectangle {
-      required property var modelData
-      required property int index
-      width: sessionsList.width - Style.space(5)
-      height: Math.max(Style.space(62), sessionContent.implicitHeight + Style.space(20))
-      radius: 10
-      color: sessionMouse.containsMouse ? Util.alpha(Commons.Color.popups.text, 0.08) : Util.alpha(Commons.Color.popups.text, 0.04)
-      border.width: 1
-      border.color: sessionMouse.containsMouse ? Util.alpha(Commons.Color.popups.text, 0.22) : Util.alpha(Commons.Color.popups.text, 0.12)
+    Column {
+      id: rowsCol
+      width: parent.width
+      spacing: Style.space(6)
 
-      Column {
-        id: sessionContent
-        anchors.fill: parent
-        anchors.margins: Style.space(9)
-        spacing: Style.space(3)
+      Text {
+        visible: !root.items || root.items.length === 0
+        width: parent.width
+        topPadding: Style.space(18)
+        horizontalAlignment: Text.AlignHCenter
+        text: searchField.text.trim().length > 0 ? "No matching sessions" : "No saved conversations yet"
+        color: Util.alpha(root.foreground, 0.52)
+        font.family: Style.font.family
+        font.pixelSize: 12
+      }
 
-        Text {
-          width: parent.width
-          text: String(modelData.title || "Conversation")
-          color: root.foreground
-          font.family: Style.font.family
-          font.pixelSize: 13
-          font.bold: true
-          elide: Text.ElideRight
-          maximumLineCount: 1
-        }
+      Repeater {
+        model: root.items || []
 
-        Text {
-          width: parent.width
-          text: String(modelData.preview || "No preview available").replace(/\s+/g, " ")
-          color: Util.alpha(root.foreground, 0.68)
-          font.family: Style.font.family
-          font.pixelSize: 11
-          elide: Text.ElideRight
-          maximumLineCount: 2
-          wrapMode: Text.Wrap
-        }
+        delegate: Rectangle {
+          required property var modelData
+          required property int index
 
-        Text {
-          width: parent.width
-          text: {
-            var count = Number(modelData.message_count || 0)
-            var date = String(modelData.updated_at || "").replace("T", " ").slice(0, 16)
-            return (count === 1 ? "1 turn" : String(count) + " turns") + (date.length ? "  ·  " + date : "")
+          readonly property bool isCurrent: String(modelData.session_id || "") === root.activeSessionId
+
+          width: rowsCol.width
+          height: Style.space(42)
+          radius: Style.cornerRadius > 0 ? Math.min(Style.cornerRadius, 8) : 8
+          color: isCurrent
+            ? Util.alpha(Commons.Color.accent, 0.14)
+            : (rowMouse.containsMouse ? Util.alpha(root.foreground, 0.08) : Util.alpha(root.foreground, 0.04))
+          border.width: 1
+          border.color: isCurrent ? Commons.Color.accent : Util.alpha(root.foreground, 0.1)
+
+          Column {
+            anchors.fill: parent
+            anchors.margins: Style.space(7)
+            spacing: 2
+
+            Text {
+              width: parent.width
+              text: String(modelData.title || modelData.session_id || "Conversation")
+              color: root.foreground
+              font.family: Style.font.family
+              font.pixelSize: 12
+              font.bold: isCurrent
+              elide: Text.ElideRight
+            }
+
+            Text {
+              width: parent.width
+              text: String(modelData.message_count || 0) + " turns"
+              color: Util.alpha(root.foreground, 0.56)
+              font.family: Style.font.family
+              font.pixelSize: 10
+            }
           }
-          color: Util.alpha(root.foreground, 0.48)
-          font.family: Style.font.family
-          font.pixelSize: 10
-          elide: Text.ElideRight
-        }
-      }
 
-      MouseArea {
-        id: sessionMouse
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: root.conversationSelected(String(modelData.session_id || "voice-default"))
-      }
-    }
-
-    footer: Item {
-      width: sessionsList.width
-      height: root.items.length === 0 ? Style.space(76) : Style.space(8)
-
-      Column {
-        anchors.centerIn: parent
-        width: parent.width * 0.92
-        spacing: Style.space(5)
-        visible: root.items.length === 0
-
-        Text {
-          width: parent.width
-          text: "No saved conversations yet"
-          color: root.foreground
-          font.family: Style.font.family
-          font.pixelSize: 13
-          horizontalAlignment: Text.AlignHCenter
-        }
-
-        Text {
-          width: parent.width
-          text: "New chats appear here automatically."
-          color: Util.alpha(root.foreground, 0.6)
-          font.family: Style.font.family
-          font.pixelSize: 11
-          horizontalAlignment: Text.AlignHCenter
+          MouseArea {
+            id: rowMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.conversationSelected(String(modelData.session_id || ""))
+          }
         }
       }
     }
-
-    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: Style.space(4) }
   }
 }

@@ -4,12 +4,12 @@ Passist keeps one realtime gateway and one client connection alive instead of st
 
 ## Current policy
 
-- The gateway is the only long-lived assistant service and binds to loopback.
+- The gateway (`passist.service`) — plus `passist-s2s.service` when `speech-to-speech` is enabled — binds strictly to loopback.
 - `passist-client.mjs` owns one Gateway Client Protocol connection for both voice and typed prompts.
 - Audio devices are opened once with the client and playback queues are cleared immediately on interruption.
 - Sessions and turns are written locally; the QML panel does not duplicate the full history store in memory.
 - OpenCode and Glint remain separate child processes managed by their own protocols.
-- No model weights or provider services are downloaded or reconfigured by Passist.
+- Passist does not download model weights automatically; `passist-ctl models pull` runs `ollama pull` only when explicitly invoked.
 
 ## Practical checks
 

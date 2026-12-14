@@ -1,29 +1,34 @@
 import QtQuick
-import Quickshell
-import Quickshell.Io
 
-// Which conversation the panel shows. Restores the saved session at startup and, every time the
-// panel opens, keeps it if it was used recently or starts a clean one, so reopening the panel
-// hours later never brings back an old chat. The client decides (it knows when the session was last
-// used) and the voice connection follows the session it picks.
+// Which conversation the panel shows. Restores the saved session via ui-adapter
+// open_session at startup and whenever the panel opens, keeping it if used
+// recently or starting a clean one after the idle window.
 Item {
   id: root
   visible: false
   width: 0
   height: 0
 
-  // The AssistantPanel (conversation state, hostCall(), consumeVoiceEvent(), cancelRequest())
-  // and its ConversationStore (saveActiveSession(), refreshHistory()).
   required property var panel
   required property var conversationStore
 
-  // Reopening within this window continues the conversation; after it, a clean one starts.
   readonly property int resumeWindowMs: 10 * 60 * 1000
   property bool openCheckPending: false
+  property bool loading: false
 
-  function load() { reader.running = true }
+  function load() {
+    if (loading) return
+    loading = true
+    panel.hostCall({ cmd: "open_session", max_idle_ms: resumeWindowMs }, function(result, error) {
+      root.loading = false
+      if (error || !result) {
+        root.openCheckPending = false
+        return
+      }
+      root.applyLoadedSession(result)
+    })
+  }
 
-  // Called when the panel opens.
   function onOpen() {
     if (panel.activeSessionInitialized) {
       checkOnOpen()
@@ -39,13 +44,11 @@ Item {
       if (next.length > 0 && next !== panel.sessionId) {
         reset(false)
         panel.sessionId = next
-        conversationStore.saveActiveSession()
       }
       conversationStore.refreshHistory()
     })
   }
 
-  // Clears everything tied to the previous conversation.
   function reset(keepDeferredVoice) {
     panel.cancelRequest(false)
     panel.historyRequestSequence++
@@ -59,13 +62,8 @@ Item {
     if (!keepDeferredVoice) panel.deferredVoiceEventText = ""
   }
 
-  function applyPersisted(raw) {
-    var savedId = ""
-    try {
-      savedId = String(JSON.parse(raw || "{}").session_id || "")
-    } catch (error) {
-      return
-    }
+  function applyLoadedSession(result) {
+    var savedId = String(result.session_id || "")
     if (!savedId) return
 
     var firstLoad = !panel.activeSessionInitialized
@@ -73,9 +71,9 @@ Item {
     if (changed) {
       reset(true)
       panel.sessionId = savedId
-      panel.hostCall({ cmd: "set_session", session_id: savedId })
     }
     panel.activeSessionInitialized = true
+    root.openCheckPending = false
 
     if (panel.deferredVoiceEventText.length > 0) {
       var eventText = panel.deferredVoiceEventText
@@ -91,22 +89,8 @@ Item {
       }
     }
 
-    if (openCheckPending) {
-      openCheckPending = false
-      checkOnOpen()
-    } else if (firstLoad || changed) {
+    if (firstLoad || changed) {
       conversationStore.refreshHistory()
     }
-  }
-
-  Process {
-    id: reader
-    command: ["cat", Quickshell.env("HOME") + "/.local/state/passist/active-session.json"]
-    running: false
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.applyPersisted(text)
-    }
-    stderr: StdioCollector { waitForEnd: true }
   }
 }

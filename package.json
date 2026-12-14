@@ -7,9 +7,9 @@
     "node": ">=22.22.2"
   },
   "scripts": {
-    "setup": "git config core.hooksPath .githooks && git submodule update --init && cd vendor/qwen-audio-agent && npm install -w server --ignore-scripts --omit=dev",
-    "start": "node --import ./extension/register.mjs vendor/qwen-audio-agent/server/src/index.mjs",
-    "test": "node --test \"src/**/*.test.mjs\" \"scripts/**/*.test.mjs\"",
+    "setup": "git config core.hooksPath .githooks && git submodule update --init && cd vendor/qwen-audio-agent && npm install -w server --ignore-scripts --omit=dev --no-package-lock",
+    "start": "node --import ./extension/register.mjs extension/server.mjs",
+    "test": "node --test \"src/**/*.test.mjs\" \"client/**/*.test.mjs\" \"scripts/**/*.test.mjs\"",
     "check:size": "node scripts/check-file-size.mjs"
   }
 }

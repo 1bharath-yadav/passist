@@ -1,15 +1,115 @@
 #!/usr/bin/env bash
-# Controls the running Passist bar widget (Quickshell IPC). Bind it to a hotkey.
-#   passist-ctl toggle-voice   open/close the microphone (prints: listening | muted | offline)
-#   passist-ctl voice-state    print the current state without changing it
-#   passist-ctl ask "text"      send a typed message (the answer is spoken and saved like any other turn)
-#   passist-ctl panel [open|close|toggle|state]   the chat panel (default: toggle; brings it here if it is on another workspace)
+# Controls Passist UI (Quickshell IPC) and CLI lifecycle/model setup.
+#   passist-ctl toggle-voice               open/close microphone (prints: listening | muted | offline)
+#   passist-ctl ptt [start|stop|toggle]    push-to-talk hotkey control
+#   passist-ctl voice-state                print current voice state without changing it
+#   passist-ctl ask "text"                 send a typed message
+#   passist-ctl panel [open|close|toggle|state]
+#   passist-ctl setup [flags]              configure local S2S or Gemini Live voice & backend
+#   passist-ctl models [list|pull|use ...] manage Ollama / cloud voice models
+#   passist-ctl doctor [--json]            check gateway, local S2S, Ollama, PipeWire, STT/TTS
+#   passist-ctl restart                    restart Passist services and wait for /api/health
 set -euo pipefail
-command -v omarchy-shell >/dev/null 2>&1 || { echo 'omarchy-shell not found' >&2; exit 127; }
+
+resolve_root() {
+  if [[ -n "${PASSIST_ROOT:-}" && -f "$PASSIST_ROOT/scripts/configure.mjs" ]]; then
+    printf '%s' "$PASSIST_ROOT"
+    return
+  fi
+  local script_dir
+  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+  if [[ -f "$script_dir/../scripts/configure.mjs" ]]; then
+    (cd -- "$script_dir/.." && pwd)
+    return
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    local unit_dir
+    unit_dir="$(systemctl --user show -p WorkingDirectory --value passist.service 2>/dev/null || true)"
+    if [[ -n "$unit_dir" && -f "$unit_dir/scripts/configure.mjs" ]]; then
+      printf '%s' "$unit_dir"
+      return
+    fi
+  fi
+  printf '%s' "$HOME/projects/passist"
+}
+
+require_omarchy_shell() {
+  command -v omarchy-shell >/dev/null 2>&1 || { echo 'omarchy-shell not found' >&2; exit 127; }
+}
+
+wait_gateway_health() {
+  command -v curl >/dev/null 2>&1 || return 0
+  for _ in $(seq 1 30); do
+    if curl -fsS --max-time 2 http://127.0.0.1:3101/api/health 2>/dev/null |
+      node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); process.exit(d.ok?0:1)" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo 'passist gateway did not become healthy within 15s' >&2
+  return 1
+}
+
+restart_services() {
+  local os
+  os="$(uname -s)"
+  if [[ "$os" == Darwin ]]; then
+    command -v launchctl >/dev/null 2>&1 || { echo 'launchctl not found' >&2; exit 127; }
+    launchctl kickstart -k "gui/$(id -u)/app.passist.assistant"
+    wait_gateway_health
+    return
+  fi
+  command -v systemctl >/dev/null 2>&1 || { echo 'systemctl not found' >&2; exit 127; }
+  local cfg="${QWAUDIO_CONFIG_DIR:-$HOME/.config/qwaudio}/config.env"
+  local provider=""
+  if [[ -f "$cfg" ]]; then
+    provider="$(grep -E '^QWEN_AUDIO_REALTIME_PROVIDER=' "$cfg" | tail -n 1 | cut -d= -f2- | tr -d '[:space:]"' || true)"
+  fi
+  if [[ "$provider" == "speech-to-speech" ]] && systemctl --user list-unit-files passist-s2s.service >/dev/null 2>&1; then
+    systemctl --user enable --now passist-s2s.service >/dev/null 2>&1 || true
+    systemctl --user restart passist-s2s.service
+  elif systemctl --user is-active --quiet passist-s2s.service 2>/dev/null; then
+    systemctl --user stop passist-s2s.service || true
+  fi
+  systemctl --user restart passist.service
+  wait_gateway_health
+  echo 'restarted'
+}
+
 case "${1:-}" in
-  toggle-voice|live-toggle) exec omarchy-shell passist toggleVoice ;;
-  voice-state) exec omarchy-shell passist voiceState ;;
-  ask) shift; [[ $# -gt 0 ]] || { echo 'usage: passist-ctl ask "text"' >&2; exit 2; }; exec omarchy-shell passist ask "$*" ;;
-  panel) exec omarchy-shell passist panel "${2:-toggle}" ;;
-  *) echo "usage: ${0##*/} toggle-voice|voice-state|ask TEXT|panel [open|close|toggle|state]" >&2; exit 2 ;;
+  toggle-voice|live-toggle)
+    require_omarchy_shell
+    exec omarchy-shell passist toggleVoice
+    ;;
+  ptt)
+    require_omarchy_shell
+    exec omarchy-shell passist ptt "${2:-toggle}"
+    ;;
+  voice-state)
+    require_omarchy_shell
+    exec omarchy-shell passist voiceState
+    ;;
+  ask)
+    shift
+    [[ $# -gt 0 ]] || { echo 'usage: passist-ctl ask "text"' >&2; exit 2; }
+    require_omarchy_shell
+    exec omarchy-shell passist ask "$*"
+    ;;
+  panel)
+    require_omarchy_shell
+    exec omarchy-shell passist panel "${2:-toggle}"
+    ;;
+  setup|models|doctor)
+    cmd="$1"
+    shift
+    ROOT="$(resolve_root)"
+    exec node "$ROOT/scripts/configure.mjs" "$cmd" "$@"
+    ;;
+  restart)
+    restart_services
+    ;;
+  *)
+    echo "usage: ${0##*/} toggle-voice|ptt [start|stop|toggle]|voice-state|ask TEXT|panel [open|close|toggle|state]|setup|models|doctor|restart" >&2
+    exit 2
+    ;;
 esac

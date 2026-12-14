@@ -1,232 +1,183 @@
-pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Effects
-import Quickshell
 import qs.Commons
 import qs.Commons as Commons
-import qs.Ui
 
+// Clean chat transcript view: zero telemetry footer, clear offline notice banner when voice is unreachable.
 Item {
   id: root
 
   property var items: []
   property var pendingTurn: null
   property bool busy: false
-  property string statusText: "Working…"
+  property string statusText: "Thinking..."
+  property string voiceError: ""
   property color foreground: Commons.Color.popups.text
   property bool followingLatest: true
   property bool showScrollToLatest: false
 
-  anchors.fill: parent
-  clip: true
-
-  function scrollToLatest() {
+  function scrollToBottom() {
     followingLatest = true
     showScrollToLatest = false
-    transcriptScroll.contentY = Math.max(0, transcriptScroll.contentHeight - transcriptScroll.height)
+    Qt.callLater(function() {
+      var target = Math.max(0, flick.contentHeight - flick.height)
+      flick.contentY = target
+    })
   }
 
-  function prepareForNewTurn() {
-    followingLatest = true
-    Qt.callLater(scrollToLatest)
+  onItemsChanged: {
+    if (followingLatest) scrollToBottom()
+  }
+
+  onPendingTurnChanged: {
+    if (followingLatest) scrollToBottom()
   }
 
   Flickable {
-    id: transcriptScroll
+    id: flick
     anchors.fill: parent
-    anchors.rightMargin: Style.space(3)
     contentWidth: width
-    contentHeight: transcriptColumn.implicitHeight
+    contentHeight: Math.max(height, turnsColumn.implicitHeight)
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    flickableDirection: Flickable.VerticalFlick
+
+    onContentYChanged: {
+      var atBottom = contentHeight <= height || (contentY + height >= contentHeight - 16)
+      root.followingLatest = atBottom
+      root.showScrollToLatest = !atBottom && (root.items.length > 0 || !!root.pendingTurn)
+    }
 
     Column {
-      id: transcriptColumn
-      width: transcriptScroll.width
-      spacing: Style.space(14)
+      id: turnsColumn
+      width: flick.width
+      spacing: Style.space(10)
+
+      Rectangle {
+        visible: root.voiceError.length > 0
+        width: parent.width
+        height: visible ? errText.implicitHeight + Style.space(10) : 0
+        radius: 8
+        color: Util.alpha(Commons.Color.urgent, 0.12)
+        border.width: 1
+        border.color: Util.alpha(Commons.Color.urgent, 0.35)
+
+        Text {
+          id: errText
+          anchors.fill: parent
+          anchors.margins: Style.space(5)
+          text: root.voiceError
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: 11
+          wrapMode: Text.Wrap
+        }
+      }
+
+      Text {
+        visible: (!root.items || root.items.length === 0) && !root.pendingTurn && !root.busy
+        width: parent.width
+        topPadding: Style.space(18)
+        horizontalAlignment: Text.AlignHCenter
+        text: "Ask anything, type / for commands, or use Super+H for voice."
+        color: Util.alpha(root.foreground, 0.5)
+        font.family: Style.font.family
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+      }
 
       Repeater {
-        model: root.items
+        model: root.items || []
 
         delegate: Column {
-          id: turnDelegate
           required property var modelData
           required property int index
-          width: transcriptColumn.width
-          spacing: Style.space(7)
+
+          width: turnsColumn.width
+          spacing: Style.space(8)
 
           UserMessage {
-            width: turnDelegate.width
-            text: String(turnDelegate.modelData.user || "")
+            visible: String(modelData.user || "").length > 0
+            text: String(modelData.user || "")
             foreground: root.foreground
-            visible: String(turnDelegate.modelData.user || "").length > 0
           }
 
           AssistantMessage {
-            width: turnDelegate.width
-            text: String(turnDelegate.modelData.assistant || "")
-            route: String(turnDelegate.modelData.route || "")
-            model: String(turnDelegate.modelData.model || turnDelegate.modelData.provider || "")
-            toolCalls: turnDelegate.modelData.tool_calls || []
+            visible: String(modelData.assistant || "").length > 0 || (Array.isArray(modelData.tool_calls) && modelData.tool_calls.length > 0)
+            text: String(modelData.assistant || "")
+            route: String(modelData.route || "")
+            model: String(modelData.model || "")
+            toolCalls: Array.isArray(modelData.tool_calls) ? modelData.tool_calls : []
             foreground: root.foreground
-            visible: String(turnDelegate.modelData.assistant || "").length > 0 || (turnDelegate.modelData.tool_calls && turnDelegate.modelData.tool_calls.length > 0)
           }
-
         }
       }
 
       Column {
-        visible: root.pendingTurn !== null
-        width: transcriptColumn.width
-        spacing: Style.space(7)
+        visible: !!root.pendingTurn
+        width: turnsColumn.width
+        spacing: Style.space(8)
 
         UserMessage {
-          width: parent.width
+          visible: !!root.pendingTurn && String(root.pendingTurn.user || "").length > 0
           text: root.pendingTurn ? String(root.pendingTurn.user || "") : ""
           foreground: root.foreground
-          visible: root.pendingTurn !== null
         }
 
         AssistantMessage {
-          width: transcriptColumn.width
+          visible: !!root.pendingTurn && (String(root.pendingTurn.assistant || "").length > 0 || (Array.isArray(root.pendingTurn.tool_calls) && root.pendingTurn.tool_calls.length > 0))
           text: root.pendingTurn ? String(root.pendingTurn.assistant || "") : ""
           route: root.pendingTurn ? String(root.pendingTurn.route || "") : ""
           model: root.pendingTurn ? String(root.pendingTurn.model || "") : ""
-          toolCalls: root.pendingTurn && root.pendingTurn.tool_calls ? root.pendingTurn.tool_calls : []
+          toolCalls: root.pendingTurn && Array.isArray(root.pendingTurn.tool_calls) ? root.pendingTurn.tool_calls : []
           foreground: root.foreground
-          visible: root.pendingTurn !== null && (String(root.pendingTurn.assistant || "").length > 0 || (root.pendingTurn.tool_calls ? root.pendingTurn.tool_calls.length > 0 : false))
-        }
-
-        Row {
-          spacing: 7
-          visible: root.busy && (!root.pendingTurn || String(root.pendingTurn.assistant || "").length === 0)
-          height: Style.space(20)
-
-          Rectangle {
-            width: 6
-            height: 6
-            radius: 3
-            color: Commons.Color.accent
-            anchors.verticalCenter: parent.verticalCenter
-          }
-
-          Text {
-            text: root.statusText
-            color: Util.alpha(root.foreground, 0.62)
-            font.family: Style.font.family
-            font.pixelSize: 12
-            anchors.verticalCenter: parent.verticalCenter
-          }
         }
       }
 
-      Column {
-        visible: root.items.length === 0 && root.pendingTurn === null
-        width: transcriptColumn.width
-        topPadding: Style.space(22)
-        spacing: Style.space(8)
-
-        Text {
-          width: parent.width
-          text: "Your conversation starts here"
-          color: root.foreground
-          font.family: Style.font.family
-          font.pixelSize: 15
-          font.bold: true
-          horizontalAlignment: Text.AlignHCenter
-        }
-
-        Text {
-          width: parent.width * 0.86
-          anchors.horizontalCenter: parent.horizontalCenter
-          text: "Type a prompt below or speak to begin."
-          color: Util.alpha(root.foreground, 0.62)
-          font.family: Style.font.family
-          font.pixelSize: 12
-          wrapMode: Text.Wrap
-          horizontalAlignment: Text.AlignHCenter
-        }
+      Text {
+        visible: root.busy
+        width: parent.width
+        text: root.statusText
+        color: Util.alpha(root.foreground, 0.58)
+        font.family: Style.font.family
+        font.pixelSize: 11
       }
-    }
-
-    onContentHeightChanged: {
-      if (root.followingLatest || contentHeight <= height)
-        Qt.callLater(root.scrollToLatest)
-      else
-        root.showScrollToLatest = true
-    }
-
-    onContentYChanged: {
-      var atBottom = contentY + height >= contentHeight - Style.space(24)
-      root.followingLatest = atBottom
-      root.showScrollToLatest = !atBottom && contentHeight > height
-    }
-
-    onHeightChanged: {
-      if (root.followingLatest) Qt.callLater(root.scrollToLatest)
-    }
-
-    ScrollBar.vertical: ScrollBar {
-      policy: ScrollBar.AsNeeded
-      width: Style.space(4)
     }
   }
 
   Rectangle {
-    id: scrollToLatestButton
-    z: 3
-    anchors.horizontalCenter: parent.horizontalCenter
+    visible: root.showScrollToLatest
+    anchors.right: parent.right
     anchors.bottom: parent.bottom
-    anchors.bottomMargin: Style.space(9)
-    width: Style.space(34)
-    height: Style.space(30)
-    radius: 12
-    color: Util.alpha(Commons.Color.popups.background, 0.95)
+    anchors.margins: Style.space(8)
+    width: Style.space(26)
+    height: Style.space(26)
+    radius: 13
+    color: Commons.Color.popups.background
     border.width: 1
-    border.color: Util.alpha(Commons.Color.popups.border, 0.45)
-    opacity: root.showScrollToLatest ? 1 : 0
-    visible: opacity > 0
-    Behavior on opacity {
-      NumberAnimation { duration: 140 }
-    }
+    border.color: Util.alpha(root.foreground, 0.2)
 
     Image {
-      id: scrollDownIcon
+      id: downArrow
       anchors.centerIn: parent
+      width: 13
+      height: 13
       source: Qt.resolvedUrl("../../assets/icons/arrow-down.svg")
-      sourceSize.width: 24
-      sourceSize.height: 24
-      width: 15
-      height: 15
-      fillMode: Image.PreserveAspectFit
+      sourceSize.width: 20
+      sourceSize.height: 20
       visible: false
     }
 
     MultiEffect {
-      anchors.fill: scrollDownIcon
-      source: scrollDownIcon
+      anchors.fill: downArrow
+      source: downArrow
       colorization: 1.0
-      colorizationColor: Commons.Color.popups.text
+      colorizationColor: root.foreground
     }
 
     MouseArea {
       anchors.fill: parent
       cursorShape: Qt.PointingHandCursor
-      onClicked: root.scrollToLatest()
-      ToolTip.visible: containsMouse
-      ToolTip.text: "Scroll to latest response"
-      hoverEnabled: true
+      onClicked: root.scrollToBottom()
     }
-  }
-
-  onItemsChanged: {
-    if (root.followingLatest) Qt.callLater(root.scrollToLatest)
-    else root.showScrollToLatest = true
-  }
-
-  onPendingTurnChanged: {
-    if (root.pendingTurn !== null) prepareForNewTurn()
   }
 }

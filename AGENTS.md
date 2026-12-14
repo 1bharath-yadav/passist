@@ -86,8 +86,8 @@ is green. The contract surface to re-check is the vendor imports in
 - Super+H toggles voice: off closes the mic, stops playback, interrupts the
   response and drops later audio (tasks keep running). F9 remains external OSTT dictation.
   Super+Alt+H is the external OSTT agent-dispatch flow.
-- Keep final speech on `~/.local/bin/passist-speak`; speak once after the final
-  answer, not once per delta.
+- Audio capture, AEC, ducking, and playback run through `src/frontend/audio-pipewire.mjs`
+  (`pipewire-audio.py`) with `src/s2s/` streaming 24 kHz TTS for local S2S mode.
 
 ## QML rules
 
@@ -103,8 +103,7 @@ is green. The contract surface to re-check is the vendor imports in
 
 - Gateway config: `~/.config/qwaudio/config.env`.
 - Passist state/session data: `~/.local/state/passist/`.
-- Active session/live recovery files: `active-session.json` and
-  `live-transcript.json` under that state directory.
+- Active session recovery file: `active-session.json` under that state directory.
 - Omarchy preferences: `~/.config/omarchy/ai/config.json`.
 
 ## Validation

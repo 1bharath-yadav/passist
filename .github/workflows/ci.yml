@@ -23,7 +23,9 @@ jobs:
         with: { submodules: recursive }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: cd vendor/qwen-audio-agent && npm install -w server --ignore-scripts --omit=dev
+      - run: cd vendor/qwen-audio-agent && npm install -w server --ignore-scripts --omit=dev --no-package-lock
+      - run: git diff --exit-code vendor/qwen-audio-agent
       - run: npm test
+      - run: python3 -m unittest discover -s src/frontend -p "test_*.py"
       - run: bash -n install.sh bin/passist-ctl bin/passist-dispatch.sh omarchy-ui/sync.sh
-      - run: node --check client/passist-client.mjs
+      - run: node --check client/passist-client.mjs extension/server.mjs extension/bootstrap.mjs extension/register.mjs
