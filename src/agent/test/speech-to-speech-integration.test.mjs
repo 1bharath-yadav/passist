@@ -94,4 +94,5 @@ test('passist-s2s systemd unit binds loopback S2S service to src/s2s/index.mjs',
   const envs = [].concat(unit.Service?.Environment || [])
   assert.ok(envs.includes('PASSIST_S2S_HOST=127.0.0.1'))
   assert.ok(envs.includes('PASSIST_S2S_PORT=8765'))
+  assert.ok(envs.some(e => e.startsWith('PATH=') && e.includes('%h/.local/share/mise/shims')))
 })

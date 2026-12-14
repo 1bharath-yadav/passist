@@ -14,7 +14,7 @@ TimeoutStopSec=10
 KillMode=control-group
 Environment=PASSIST_S2S_HOST=127.0.0.1
 Environment=PASSIST_S2S_PORT=8765
-Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 NoNewPrivileges=true
 PrivateTmp=true
 
